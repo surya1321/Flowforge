@@ -1,0 +1,14 @@
+{
+  "name": "flowforge",
+  "version": "1.0.0",
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "private": true,
+  "scripts": {
+    "test": "sh verify.sh"
+  }
+}
