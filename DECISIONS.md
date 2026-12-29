@@ -1,7 +1,23 @@
-# December 28, 2026 · Local acceptance milestone
+# Implementation record · 29 December 2026
 
-The first workflow targets agency coordinators who copy issues between tools. Prioritize a recoverable handoff over connector breadth. A local title model proposes assignments and operators own approval. Preserve one initial handoff per source issue, even if a webhook sender changes its delivery ID. Reopening a source issue does not create new work in this version.
+## Scope and evidence
 
-Model, frontend and browser acceptance were separate tasks. Integration tests exercise the server independently of the UI. The benchmark is zero duplicate tickets across 100 local replays after notification failure. Test concurrent duplicate approvals as well. Reject stale approvals instead of silently overwriting the operator's choice.
+Demonstrate a complete synthetic weekly time handoff in a local environment. Use configurable mappings, manual review and exact results. Keep payment instructions, employee personal details, provider credentials and model inference out of the workflow. The examples are invented. Measure hands-on setup, QA, review and support separately before discussing time savings.
 
-Provider test workspaces are unavailable. The local fixture cannot validate network timeouts, real credentials, provider quotas or production security. Treat a remote result without confirmation as unknown until reconciled.
+## Review findings and fixes
+
+| Finding | Decision | Verification |
+| --- | --- | --- |
+| Overlapping weeks could pass a lock keyed only on period end. | Atomically test seven-day coverage on import and approval. Retire competing drafts. | Concurrent overlapping approvals yield one winner. |
+| A maximum export could exceed the original input limit. Aliases also changed which limit applied. | Apply the time limit explicitly and allow a larger receipt. | Exercise a 2,000-entry export and oversize aliased input. |
+| An import could strand the previous valid draft. | Block demo replacement. Support explicit restoration with a check on the current version. | Restore a replaced run, lock it and reject later restoration. |
+| Wrong mappings could persist across weeks. | Correct open mappings under version control and record before and after values. Never recompute an approved file. | Two open weeks change together. Approved bytes stay identical. |
+| Incomplete profiles could inherit demonstration values. | Require complete groups, unique headings and unambiguous JSON. Keep custom mode separate. | Missing maps, duplicate keys and simulated acceptance fail. |
+| Transfers could be repeated to a different receiver on retry. | Bind each attempt to the original loopback endpoint, user and pinned host file. Retain the remote claim. | Restart, change each identity component and confirm no second exchange. |
+| A manual receipt could close an SFTP batch. Simulated acceptance could bypass rejected manual evidence. | Lock the channel on first use, retain the failure event and refresh stale UI versions. | Test all three paths plus manual correction in two browser sizes. |
+| A matched grand total could hide a wrong employee or code. | Verify entry identity, multiplicity, status and exact fields. Show the first difference using trusted identifiers. | Mutate a worker, earning, entry count and status. |
+| Missing optional test packages could hide transport coverage. | Require the fixture dependency and OpenSSH before the full suite. | Run from a fresh environment. |
+
+## Operational limits
+
+The transport fixture requires a reliable retained claim, immutable files and exact pins. A failed upload may need manual investigation. The event trail is application history in a writable local database. An approved file hash detects changes to the artifact against that database. Neither provides evidence against a privileged database rewrite. Demo approval reflects operator intent only. The program cannot validate a provider's source approval, eligibility, payroll result or reversal.

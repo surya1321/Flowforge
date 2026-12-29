@@ -1,11 +1,16 @@
-name: Verify Flowforge
-on: [push, pull_request]
+name: Payroll verification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '21 4 * * *'
 permissions:
   contents: read
 jobs:
-  test:
+  payroll:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,4 +22,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci --ignore-scripts
+      - run: python -m pip install -r requirements-test.txt
+      - run: command -v sftp && python -c "import asyncssh"
       - run: CHROMIUM_PATH="$(command -v google-chrome)" npm test

@@ -1,104 +1,336 @@
 'use strict'
-const el = id => document.getElementById(id)
-const hints = {
-  review: '',
-  rejected: 'Review closed. No ticket was sent.',
-  failed: 'Ticket saved. Retry the failed Slack delivery without creating another ticket.',
-  sent: 'Slack delivery complete. Sync the simulated status back to GitHub.',
-  synced: 'Status synchronized. This handoff is complete.'
+const $ = id => document.getElementById(id)
+const paths = {
+  refresh: 'M4 11A8 8 0 1 1 6 18M4 5v6h6',
+  down: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  up: 'M12 15V3M7 8l5-5 5 5M4 15v5h16v-5'
 }
-let runs = []
-let selected = null
-let busy = false
-
-async function request(path, body) {
-  const headers = {'X-FlowForge':'local'}
-  const options = {headers}
-  if (body) {
-    headers['Content-Type'] = 'application/json'
-    options.method = 'POST'
-    options.body = JSON.stringify(body)
-  }
-  const response = await fetch(path, options)
-  if (!response.ok) throw new Error('Request failed')
-  return response.json()
+for (const b of document.querySelectorAll('[data-icon]')) {
+  const icon = document.createElementNS('http://www.w3.org/2000/svg','svg')
+  icon.setAttribute('viewBox','0 0 24 24')
+  icon.setAttribute('width',17)
+  icon.setAttribute('height',17)
+  icon.setAttribute('aria-hidden',true)
+  const path = document.createElementNS(icon.namespaceURI,'path')
+  path.setAttribute('fill','none')
+  path.setAttribute('stroke','currentColor')
+  path.setAttribute('stroke-width',2)
+  path.setAttribute('stroke-linejoin','round')
+  path.setAttribute('stroke-linecap','round')
+  path.setAttribute('d',paths[b.dataset.icon])
+  icon.append(path)
+  b.prepend(icon)
 }
 
-function render() {
-  const run = runs.find(row => row.id === selected) || runs[0]
-  selected = run?.id
-  el('empty').hidden = !!run
-  el('detail').hidden = !run
-  el('count').textContent = runs.length
-  const list = el('runs')
-  list.replaceChildren()
-  if (!run) {
-    const note = document.createElement('p')
-    note.textContent = 'No runs yet'
-    list.append(note)
-    return
+const token = location.hash.slice(1) || sessionStorage.getItem('flow-auth')
+if (location.hash) {
+  history.replaceState(null, '', location.pathname)
+  sessionStorage.setItem('flow-auth',token)
+}
+const groups = {
+  worker:['workers','Worker IDs'],
+  code:['codes','Earning codes'],
+  department:['departments','Departments'],
+  location:['locations','Locations']
+}
+const stages = {
+  blocked: ['Resolve exceptions','Check flagged entries. Reimport a corrected batch for any missing approvals, sign-offs or invalid time.'],
+  ready: ['Ready for approval','Review every entry and the total hours. Approval locks this file and prevents another approval for this pay period.'],
+  approved: ['File locked','Stage the approved file in the local outbox. No external payroll system will receive it.'],
+  delivered: ['Check the receipt','Upload the exported CSV with an additional status column set to accepted, or try a simulated receipt.'],
+  reconciled: ['Reconciled','The receipt matched every entry and hour. See Activity for the receipt source.']
+}
+let workspace, run, missing, existing, busy = false, showMaps = false
+
+function node(tag, text, className) {
+  const item = document.createElement(tag)
+  if (text !== undefined) item.textContent = text
+  if (className) item.className = className
+  return item
+}
+
+function save(blob, name) {
+  const a = node('a')
+  const url = URL.createObjectURL(blob)
+  a.href = url
+  a.download = name
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(()=>URL.revokeObjectURL(url),60000)
+}
+
+function showTable() {
+  const q = $('search').value.trim().toLowerCase()
+  const filter = $('filter').value
+  $('rows').replaceChildren()
+  for (const r of run.rows) {
+    const bad = r.errors.length > 0
+    if ((filter==='valid' && bad) || (filter==='exceptions' && !bad)) continue
+    const fields = [r.entry,r.day,r.hours,...Object.keys(groups).map(k=>r[k]), ...Object.values(r.mapped), ...r.errors]
+    if (q && !fields.join(' ').toLowerCase().includes(q)) continue
+    const row = node('tr',undefined,bad?'problem':'')
+    const entry = node('td',r.entry)
+    entry.append(node('small',r.department+' / '+r.location))
+    entry.append(node('small','→ '+(r.mapped.department || 'Missing')+' / '+(r.mapped.location || 'Missing')))
+    const worker = node('td',r.worker)
+    const code = node('td',r.code)
+    worker.append(node('small','→ '+(r.mapped.worker || 'Missing')))
+    code.append(node('small','→ '+(r.mapped.code || 'Missing')))
+    const status = node('td')
+    status.append(node('span',bad?'Review':'Valid','flag '+(bad?'warn':'ok')))
+    for (const e of r.errors) status.append(node('small',e))
+    const day = node('td',r.day)
+    day.append(node('small','Line '+r.line))
+    row.append(entry,worker,day,code,node('td',r.hours),status)
+    $('rows').append(row)
   }
-  for (const row of runs) {
-    const button = document.createElement('button')
-    button.setAttribute('aria-current', String(row.id === selected))
-    const name = document.createElement('strong')
-    name.textContent = row.title
-    const status = document.createElement('small')
-    status.textContent = 'Run #' + row.id + ' · ' + row.state
-    button.append(name, status)
-    button.onclick = () => {
-      selected = row.id
-      render()
-      el('detail').scrollIntoView({block:'nearest'})
+  if (!$('rows').childElementCount) {
+    const tr = node('tr'), td = node('td','No entries match your filters.')
+    td.colSpan = 6
+    tr.append(td)
+    $('rows').append(tr)
+  }
+}
+
+function suggest() {
+  const row = missing[$('source').selectedIndex]
+  if (!row) return
+  const sample = workspace.demo && row.group==='codes' && row.source==='NIGHT'
+  $('target').value = sample ? 'SHIFT' : ''
+  $('suggestion').textContent = (sample ? 'SHIFT is an example. ' : '') + 'Verify this match before applying to this workspace’s blocked batches and future imports.'
+}
+
+function activeDraft() {
+  return workspace.runs.find(r=>r.period===run.period && !r.superseded && ['ready','blocked'].includes(r.state))
+}
+
+function showRun() {
+  const state = run.state
+  $('state').textContent = run.superseded ? 'replaced' : state
+  $('state').dataset.value = state
+  const stage = Object.keys(stages).indexOf(state)
+  $('progress').replaceChildren()
+  ;['Imported','Mapped','Approved','Staged','Reconciled'].forEach((label,i)=>{
+    const done = i<=stage
+    const current = !run.superseded && i===stage+1
+    const li = node('li',current ? ['Import','Validate','Approve','Stage','Reconcile'][i] : label,
+                    done?'done':current?'current':'')
+    li.prepend(node('span',done?'✓':i+1))
+    $('progress').append(li)
+  })
+  const count = run.rows.length
+  $('stats').replaceChildren()
+  for (const [name,value,css] of [
+    ['Entries',count],['Total hours',run.hours],['Valid rows',run.valid,'green'],
+    ['Exceptions',count-run.valid,count>run.valid?'amber':'']
+  ]) {
+    const card = node('div',name,css)
+    card.append(node('b',value))
+    $('stats').append(card)
+  }
+  const sftp = run.channel==='sftp'
+  const [heading,hint] = run.superseded
+    ? [run.reason || 'Draft replaced','Check the current run before restoring. Approved weeks cannot be replaced.']
+    : run.channel==='manual' && state==='delivered'
+      ? ['Receipt needs attention','Check the activity log. Upload a corrected receipt for the same export.']
+    : !workspace.demo && state==='delivered' && !sftp
+      ? ['Check the receipt','Upload an acceptance CSV or start the local SFTP exchange. The first attempt locks that channel.']
+    : sftp && state==='delivered'
+      ? ['Awaiting SFTP receipt','Complete the exchange in the command line, then refresh this run. Only the assigned SFTP channel can verify this batch.']
+      : stages[state]
+  $('step').replaceChildren(node('h2',heading),node('p',hint))
+  if (run.digest) $('step').append(node('small','SHA-256 · '+run.digest))
+  const unique = new Map(), mapped = new Map()
+  for (const row of run.rows) {
+    for (const [k,[group,title]] of Object.entries(groups)) {
+      if (!row.mapped[k]) unique.set(group+':'+row[k],{group,title,source:row[k]})
+      else mapped.set(group+':'+row[k],{group,title,source:row[k],previous:row.mapped[k]})
     }
-    list.append(button)
   }
-  el('number').textContent = 'Run #' + run.id
-  el('title').textContent = run.title
-  el('state').textContent = run.state
-  el('state').dataset.state = run.state
-  el('review').hidden = run.state !== 'review'
-  el('retry').hidden = run.state !== 'failed'
-  el('sync').hidden = run.state !== 'sent'
-  el('team').value = run.team
-  el('fail').checked = false
-  el('summary').textContent = run.state === 'review'
-    ? 'AI suggestion · ' + run.team + ' · ' + Math.round(run.confidence * 100) + '% model confidence'
-    : [run.team,run.ticket].filter(Boolean).join(' · ')
-  el('hint').textContent = hints[run.state]
-  el('history').replaceChildren(...run.events.map(event => {
-    const item = document.createElement('li')
-    const stamp = document.createElement('time')
-    stamp.textContent = event.time
-    item.append(event.text,stamp)
-    return item
+  missing = [...unique.values()]
+  existing = [...mapped.values()]
+  $('edit').hidden = !['ready','blocked'].includes(state) || !existing.length || !!run.superseded
+  $('edit').open = false
+  $('existing').replaceChildren(...existing.map(({title,source,previous},i)=>
+    new Option(title+' · '+source+' → '+previous,i)))
+  $('replacement').value=''
+  $('mapping').hidden = state!=='blocked' || missing.length===0 || !!run.superseded
+  $('source').replaceChildren(...missing.map(({source,title},i)=>new Option(title+' · '+source,i)))
+  suggest()
+  $('approve').hidden = state!=='ready'
+  $('deliver').hidden = state!=='approved'
+  $('match').hidden = state!=='delivered' || sftp
+  $('ack').hidden = !workspace.demo || state!=='delivered' || run.channel!=='local'
+  const current = activeDraft()
+  $('restore').hidden = !run.superseded || !current
+  if (run.superseded && current) $('restore').textContent = 'Restore this draft in place of run '+current.id
+  $('export').hidden = stage<2
+  $('receipt').hidden = state!=='reconciled'
+  $('history').replaceChildren(...run.events.slice().reverse().map(e=>{
+    const li = node('li',e.text)
+    const stamp = new Date(e.time)
+    li.append(node('time',isNaN(stamp) ? e.time : stamp.toLocaleString()))
+    return li
   }))
+  showTable()
 }
 
-async function update(action) {
-  if (busy) return
-  busy = true
-  el('error').hidden = true
-  document.querySelectorAll('button, select, input').forEach(node => node.disabled = true)
-  try {
-    if (action) {
-      const path = action === 'demo' ? '/api/demo' : '/api/runs/' + selected + '/' + action
-      const body = action === 'approve' ? {team:el('team').value,fail:el('fail').checked} : {}
-      const run = await request(path,body)
-      selected = run.id
+function render(id) {
+  $('tenant').textContent = workspace.tenant
+  $('work').setAttribute('aria-pressed',!showMaps)
+  $('maps').setAttribute('aria-pressed',showMaps)
+  $('title').textContent = showMaps?'Mappings':'Time to payroll'
+  $('crosswalk').hidden = !showMaps
+  const prev = run?.id
+  run = workspace.runs.find(r=>r.id===id) || workspace.runs[0]
+  $('welcome').hidden = showMaps || !!run
+  $('session').hidden = showMaps || !run
+  const demo = $('demo')
+  demo.hidden = showMaps || !!run || !workspace.demo
+  $('sample').hidden = !workspace.demo
+  if (!workspace.demo) {
+    $('welcome').querySelector('h2').textContent='Review your first time file.'
+    $('welcome').querySelector('.tag').textContent='Custom profile'
+    $('welcome').querySelector('p').textContent='Import a synthetic time CSV with the headings defined in your profile. Review the mappings before approving any export.'
+  }
+  if (!run) $('welcome').firstElementChild.append(demo)
+  else document.querySelector('footer').append(demo)
+  demo.classList.toggle('primary', !run)
+  $('runs').replaceChildren(...workspace.runs.map(r=>new Option(
+    'Run '+r.id+' · Week ending '+r.period+' · '+(r.superseded?'replaced':r.state), r.id
+  )))
+  if (run) {
+    $('runs').value = run.id
+    if (prev!==run.id) {
+      $('search').value=''
+      $('filter').value='all'
+      document.querySelector('.scroll').scrollTop=0
     }
-    runs = await request('/api/runs')
-    render()
-  } catch {
-    el('error').hidden = false
-    el('error').textContent = 'Could not confirm the current state. Refresh the runs before trying again.'
-  } finally {
-    busy = false
-    document.querySelectorAll('button, select, input').forEach(node => node.disabled = false)
+    showRun()
+  }
+  if (showMaps) {
+    $('groups').replaceChildren()
+    for (const [group,title] of Object.values(groups)) {
+      const section = node('section',undefined,'panel')
+      const table = node('table'), header = node('tr')
+      header.append(node('th','Source'),node('th','Payroll'))
+      table.append(header)
+      for (const [k,v] of Object.entries(workspace.mapping[group])) {
+        const line = node('tr')
+        line.append(node('td',k),node('td',v))
+        table.append(line)
+      }
+      const scroll = node('div',undefined,'scroll')
+      scroll.append(table)
+      section.append(node('h2',title),scroll)
+      $('groups').append(section)
+    }
   }
 }
-for (const action of ['demo','approve','reject','retry','sync']) {
-  el(action).onclick = () => update(action)
+
+function fail(message) {
+  $('error').hidden=false
+  $('error').textContent=message
+  $('error').scrollIntoView({block:'nearest'})
 }
-el('refresh').onclick = () => update()
-update()
+async function request(op='',body={},download=false) {
+  if (busy) return
+  busy=true
+  const toggle = flag=>document.querySelectorAll('button,input,select').forEach(el=>el.disabled=flag)
+  toggle(true)
+  $('error').hidden=true
+  try {
+    const headers={Authorization:'Bearer '+token}
+    const options={headers}
+    if (op && !download) {
+      options.method='POST'
+      headers['Content-Type']='application/json'
+      if (!['import','demo'].includes(op)) Object.assign(body,{id:run.id,version:run.version})
+      options.body=JSON.stringify(body)
+    }
+    const res=await fetch('/api'+(op?'/'+op:''), options)
+    if (res.status===401 || res.status===403) {
+      fail('Access expired. Open the private launch URL printed by the server.')
+      return
+    }
+    if (res.ok && download) {
+      const ext=download==='audit'?'.md':'.csv'
+      save(await res.blob(),'run-'+run.id+'-'+download+ext)
+      return
+    }
+    const data=await res.json()
+    if (!res.ok) {
+      // Failed receipts also add an audit event and advance the run version.
+      if (op==='reconcile' && res.status===400) {
+        const latest=await fetch('/api',{headers:{Authorization:headers.Authorization}})
+        if (latest.ok) {
+          workspace=await latest.json()
+          render(run.id)
+        }
+      }
+      fail(data.error || 'Unable to process request.')
+      return
+    }
+    workspace=data
+    if (op) showMaps=false
+    if (['map','correct','restore'].includes(op)) {
+      $('search').value=''
+      $('filter').value='all'
+    }
+    render(workspace.selected ?? run?.id)
+    $('notice').textContent=run?'Run '+run.id+' '+run.state:'Ready'
+  } catch {
+    fail('Could not confirm the current state. Check the local server and refresh before retrying.')
+  } finally {
+    busy=false
+    toggle(false)
+  }
+}
+
+for (const id of ['demo','approve','deliver','ack']) $(id).onclick=()=>request(id)
+for (const id of ['export','receipt','audit']) $(id).onclick=()=>request(run.id+'/'+id,{},id)
+for (const [id,file,op] of [['import','upload','import'],['match','receiptFile','reconcile']]) {
+  $(id).onclick=()=>$(file).click()
+  $(file).onchange=async e=>{
+    const chosen=e.target.files[0]
+    e.target.value=''
+    if (!chosen) return
+    const original=run
+    try {
+      if (chosen.size>2000000) return fail(op==='reconcile'
+        ? 'Choose a receipt up to 1,000,000 characters.'
+        : 'Choose a time CSV up to 500,000 characters.')
+      const csv=await chosen.text()
+      if (run!==original) return fail('The selection changed. Please choose your file again.')
+      await request(op,{csv})
+    } catch {
+      fail('Could not read the selected file.')
+    }
+  }
+}
+$('restore').onclick=()=>{
+  const current=activeDraft()
+  if (current) request('restore',{current:current.id,currentVersion:current.version})
+}
+$('correction').onsubmit=e=>{
+  e.preventDefault()
+  const {group,source,previous}=existing[$('existing').selectedIndex]
+  request('correct',{group,source,previous,target:$('replacement').value.trim()})
+}
+$('source').onchange=suggest
+$('mapping').onsubmit=e=>{
+  e.preventDefault()
+  const {group,source}=missing[$('source').selectedIndex]
+  request('map',{group,source,target:$('target').value.trim()})
+}
+$('sample').onclick=()=>{ if(workspace) save(new Blob([workspace.sample],{type:'text/csv'}),'sample-time.csv') }
+$('runs').onchange=e=>render(Number(e.target.value))
+$('filter').onchange=$('search').oninput=showTable
+$('refresh').onclick=()=>request()
+$('work').onclick=$('maps').onclick=e=>{
+  if(!workspace) return
+  showMaps=e.currentTarget.id==='maps'
+  render(run?.id)
+}
+request()
