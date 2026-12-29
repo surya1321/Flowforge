@@ -21,3 +21,18 @@ Demonstrate a complete synthetic weekly time handoff in a local environment. Use
 ## Operational limits
 
 The transport fixture requires a reliable retained claim, immutable files and exact pins. A failed upload may need manual investigation. The event trail is application history in a writable local database. An approved file hash detects changes to the artifact against that database. Neither provides evidence against a privileged database rewrite. Demo approval reflects operator intent only. The program cannot validate a provider's source approval, eligibility, payroll result or reversal.
+
+## Independent API contracts · 29 December 2026
+
+File import alone did not demonstrate interoperability between systems with different endpoints. Add independently selectable readers and writers around the same approval and reconciliation rules. Only the local server can supply endpoint configuration or credentials. Browser requests select registered names. Operator review remains mandatory.
+
+| Risk | Control and evidence |
+| --- | --- |
+| A correction for one payroll destination could corrupt another. | Keep crosswalks per tenant and route. Test that changes leave the other destination, other source and file drafts unchanged. |
+| Changed employee or sign-off between import and write. | Re-read before a new write and compare normalized source records. Block delivery on change. |
+| Receiver writes before its response is lost. | Require receiver idempotency, persist the batch and look up the receipt before retry. Reopen both databases and verify one write. |
+| Two adapters could cancel each other's translation mistakes. | Inspect raw destination fields against independently specified expected allocations for all pairs. |
+| A destination has an unrelated receipt endpoint or a distinct JSON vocabulary. | Register a receipt base and per-record aliases. The custom example uses two HTTP services and a 202 processing response before the final receipt. |
+| Incomplete pagination or inexact conversions silently alter hours. | Reject repeated cursors, inconsistent counts, partial pages and unsupported fractional hundredths. |
+
+These are local contract tests. No external identity, credential scope, vendor endpoint or commercial performance has been established.

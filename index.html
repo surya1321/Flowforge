@@ -39,6 +39,34 @@
       <input hidden id="upload" type="file" accept=".csv,text/csv" aria-label="Timesheet CSV">
     </div>
   </div>
+  <p id="apiHint" hidden>To try local API connections, launch the console with <code>python server.py --api-lab --port 0</code>.</p>
+  <form id="apiRoute" class="panel" aria-labelledby="routeTitle" hidden>
+    <div class="routeHeading">
+      <h2 id="routeTitle">Import from an API</h2>
+      <span class="tag" id="apiMode"></span>
+    </div>
+    <div class="routeFields">
+      <div class="endpoint">
+        <label for="apiSource">Source system</label>
+        <select id="apiSource" required aria-describedby="sourceDetail"></select>
+        <div class="endpointDetail" id="sourceDetail"></div>
+      </div>
+      <svg width="38" height="32" viewBox="0 0 38 32" class="routeArrow" aria-hidden="true">
+        <path d="M0 16h35m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="endpoint">
+        <label for="apiTarget">Destination system</label>
+        <select id="apiTarget" required aria-describedby="targetDetail"></select>
+        <div class="endpointDetail" id="targetDetail"></div>
+      </div>
+      <div class="routeDate">
+        <label for="apiPeriod">Week ending</label>
+        <input type="date" id="apiPeriod" required value="2027-01-03">
+      </div>
+      <button type="submit" class="primary" id="pull" data-icon="down">Import hours</button>
+    </div>
+    <p id="routeHelp"></p>
+  </form>
   <div id="welcome" class="panel" hidden>
     <div>
       <span class="tag">Guided example</span>
@@ -64,6 +92,9 @@
   <div id="session" hidden>
     <div class="runbar">
       <select id="runs" aria-label="Run history"></select><b id="state"></b>
+      <span id="activeRoute" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" stroke="currentColor" stroke-width="2" fill="none">
+        <rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>
+      </svg><span></span></span>
       <button id="audit" data-icon="down">Audit log</button>
     </div>
     <ol id="progress" aria-label="Processing steps"></ol>
@@ -100,13 +131,14 @@
               <select id="existing"></select>
               <label for="replacement">New payroll value</label>
               <input required id="replacement" autocomplete="off" maxlength="40">
-              <small>This updates all affected drafts and future imports. Approved files stay locked.</small>
+              <small id="correctionScope"></small>
               <button id="correct" type="submit">Apply correction</button>
             </form>
           </details>
           <button id="restore" hidden>Restore draft</button>
           <button id="approve" class="primary" hidden>Approve payroll file</button>
           <button id="deliver" class="primary" hidden>Stage in local outbox</button>
+          <button id="sync" class="primary" hidden>Send and verify</button>
           <button id="ack" class="primary" hidden>Simulate acceptance</button>
           <button id="match" data-icon="up" hidden>Import receipt</button>
           <input hidden id="receiptFile" type="file" accept=".csv,text/csv" aria-label="Receipt CSV">
@@ -118,7 +150,8 @@
     </div>
   </div>
   <div id="crosswalk" hidden>
-    <p>Workspace mappings apply to new imports. To resolve a missing value, open its blocked run.</p>
+    <h2 id="mappingScope"></h2>
+    <p id="mappingHelp"></p>
     <div id="groups"></div>
   </div>
   <footer><span>Synthetic data only · No live payroll connection</span><button id="demo" hidden>Load demo batch</button></footer>

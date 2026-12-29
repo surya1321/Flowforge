@@ -7,11 +7,12 @@ const os = require('node:os')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 
-async function exercise(browser, width, custom=false) {
+async function exercise(browser, width, mode='demo') {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'payroll-e2e-'))
   const args = ['server.py', '--port', '0', '--db', path.join(tmp, 'demo.db')]
   const fixture = path.join(__dirname, 'examples', 'synthetic-time.csv')
-  if (custom) {
+  if (mode==='api') args.push('--api-lab')
+  if (mode==='profile') {
     const profile = path.join(tmp, 'client.json')
     execFileSync('python', ['onboard.py',fixture,'examples/synthetic-crosswalk.csv','--output',profile],
       {cwd:__dirname,timeout:15000})
@@ -36,11 +37,11 @@ async function exercise(browser, width, custom=false) {
       return route.abort()
     })
     const field = id => page.locator('#'+id)
-    async function stage(expected) {
+    async function stage(expected, count=1) {
       await field('state').filter({hasText: new RegExp('^'+expected+'$')}).waitFor()
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         width+'px overflow at '+expected)
-      assert.equal(await field('runs').locator('option').count(),1)
+      assert.equal(await field('runs').locator('option').count(),count)
       assert.equal(await field('error').isVisible(),false)
     }
     async function download(id) {
@@ -51,7 +52,63 @@ async function exercise(browser, width, custom=false) {
       await field(id).setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(text)})
     }
     await page.goto(url.href)
-    if (custom) {
+    if (mode==='api') {
+      await field('apiRoute').waitFor()
+      assert.match(await field('apiMode').innerText(),/Synthetic/)
+      assert.equal(await field('apiPeriod').inputValue(), '2027-01-03')
+      let count=0
+      for (const [source,target,period] of [
+        ['TimeDesk','PayDesk','2027-01-03'],['ShiftGrid','WageHub','2027-01-10'],
+        ['TimeDesk','WageHub','2027-01-17'],['ShiftGrid','PayDesk','2027-01-24']
+      ]) {
+        ++count
+        await field('apiSource').selectOption(source)
+        await field('apiTarget').selectOption(target)
+        await field('apiPeriod').fill(period)
+        const from = await field('sourceDetail').textContent()
+        const to = await field('targetDetail').textContent()
+        assert.match(from, source==='TimeDesk' ? /GET.*\/v1\/time.*Bearer/ : /POST.*\/v2\/shifts\/search.*API key/)
+        assert.match(to, target==='PayDesk' ? /POST.*\/v1\/batches.*API key/ : /PUT.*\/v2\/earnings\/\{batch\}.*Bearer/)
+        await field('pull').click()
+        await stage('ready',count)
+        assert.match(await field('stats').innerText(),source==='TimeDesk' ? /27\.75/ : /25\.50/)
+        const route=source+' → '+target
+        assert.equal((await field('activeRoute').innerText()).trim(),route)
+        assert.ok(await field('sync').isHidden())
+        await field('approve').click()
+        await stage('approved',count)
+        await field('deliver').click()
+        await stage('staged',count)
+        if (count===1) {
+          await page.reload()
+          await stage('staged',count)
+        }
+        // Next-import selectors must not reroute an approved batch.
+        await field('apiTarget').selectOption(target==='PayDesk'?'WageHub':'PayDesk')
+        assert.equal((await field('activeRoute').innerText()).trim(),route)
+        assert.ok(await field('ack').isHidden())
+        assert.ok(await field('match').isHidden())
+        const sync = page.waitForRequest(r=>r.url().endsWith('/api/sync'))
+        await field('sync').click()
+        assert.deepEqual(Object.keys((await sync).postDataJSON()).sort(),['id','version'])
+        await stage('reconciled',count)
+        assert.match(await field('step').innerText(),new RegExp(target))
+        assert.ok(await field('sync').isHidden())
+        assert.match(await download('audit'),/API/)
+        assert.match(await download('receipt'),/accepted/)
+        await field('apiTarget').selectOption(target)
+        const replay=page.waitForResponse(r=>r.url().endsWith('/api/pull'))
+        await field('pull').click()
+        assert.equal((await replay).status(),200)
+        await field('refresh').click()
+        await stage('reconciled',count)
+      }
+      assert.deepEqual(problems,[])
+      console.log('PASS '+width+'px · four API pairs, frozen routes, approval, delivery, receipts and replay')
+      return
+    }
+    assert.ok(await field('apiRoute').isHidden())
+    if (mode==='profile') {
       await field('welcome').waitFor()
       assert.ok(await field('demo').isHidden())
       assert.ok(await field('sample').isHidden())
@@ -143,7 +200,8 @@ async function main() {
   try {
     for (const width of [1366,375]) {
       await exercise(browser,width)
-      await exercise(browser,width,true)
+      await exercise(browser,width,'profile')
+      await exercise(browser,width,'api')
     }
   } finally { await browser.close() }
 }

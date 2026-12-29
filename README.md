@@ -4,7 +4,13 @@ A local console for engineers who move weekly approved time into payroll staging
 
 **Synthetic data only.** This is a working local prototype. It does not calculate pay, authorize time in the source system, submit payroll, or connect to a vendor. No model, API account, cloud service or production credential is needed.
 
-## Start the guided example
+## Try API-to-API delivery
+
+Run `python server.py --api-lab --port 0` and open the printed private address. Choose a time source and a payroll destination independently. Review, approve, stage and send the batch. Four synthetic HTTP services use distinct endpoints, credentials and JSON formats. They run locally in the server process with an independent receiver database.
+
+[API guide and route matrix](API.md) · [Example endpoint registry](examples/connectors.json)
+
+## Start the guided file example
 
 Use Linux, Python 3.12 and a modern browser. The console itself needs only the Python standard library.
 
@@ -15,7 +21,7 @@ python server.py --port 0
 Open the private loopback link printed in the terminal. Treat that URL as a password. The fragment is removed by the browser and kept in this tab's session storage. The process generates a new token on restart. The database persists in the ignored runtime directory. Use Ctrl+C to stop.
 
 1. Click **Load demo batch** in an empty workspace. A fictional distributor has 12 time entries totaling 89.75 hours. The source indicates approval and sign-off. One entry needs an earning code.
-2. Filter for **Exceptions**. Check T012, 7.25 hours in Dispatch. For this example only, map NIGHT to SHIFT. Review all 12 rows. Use **Correct a mapping** if a value is wrong. Saving a correction changes matching open drafts and future imports in this workspace.
+2. Filter for **Exceptions**. Check T012, 7.25 hours in Dispatch. For this example only, map NIGHT to SHIFT. Review all 12 rows. Use **Correct a mapping** if a value is wrong. Saving a correction changes matching file drafts and future file imports in this workspace. API pairs have independent mappings.
 3. Choose **Approve payroll file** after review. The week locks and a fixed CSV becomes available. **Stage in local outbox** stores a local copy. The internal state named delivered means staged.
 4. Choose one receipt path. **Simulate acceptance** is a guided example in default mode. To test independent evidence, add a final column named `status` with `accepted` on every exported line and choose **Import receipt**. Try an incorrect earning first. A mismatch leaves the batch open and requires a corrected manual file. The [local SFTP exercise](SFTP.md) is the third option.
 5. Download **Audit log** for a Markdown record. Reimporting the same sample returns the same run. Start a separate demo with `python server.py --tenant Orchard2 --port 0`. Never create a second workspace to bypass a real-world delivery decision.

@@ -190,6 +190,8 @@ class Bridge:
         self.db.parent.mkdir(parents=True, exist_ok=True)
         with self.tx() as c:
             c.execute('CREATE TABLE IF NOT EXISTS tenants(name TEXT PRIMARY KEY, mapping TEXT, config TEXT)')
+            c.execute('CREATE TABLE IF NOT EXISTS api_mappings(tenant TEXT, route TEXT, mapping TEXT, '
+                      'PRIMARY KEY(tenant,route))')
             c.execute('CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, tenant TEXT, fingerprint TEXT, data TEXT, UNIQUE(tenant,fingerprint))')
             c.execute('CREATE TABLE IF NOT EXISTS locks(tenant TEXT, period TEXT, run INTEGER, PRIMARY KEY(tenant,period))')
             c.execute('CREATE TABLE IF NOT EXISTS files(run INTEGER, kind TEXT, data TEXT, PRIMARY KEY(run,kind))')
@@ -198,6 +200,7 @@ class Bridge:
             require(c.execute('SELECT config FROM tenants WHERE name=?',(tenant,)).fetchone()[0] == config,
                     'Workspace configuration has changed. Restore original profile.')
         self.aliases = aliases
+        self.initial_mapping = json.dumps(mapping)
 
     @contextmanager
     def tx(self):
@@ -205,7 +208,12 @@ class Bridge:
             c.execute('BEGIN IMMEDIATE')
             yield c
 
-    def mapping(self, c):
+    def mapping(self, c, route=None):
+        if route:
+            scope = (self.tenant,route['fingerprint'])
+            c.execute('INSERT OR IGNORE INTO api_mappings VALUES (?,?,?)',(*scope,self.initial_mapping))
+            return json.loads(c.execute('SELECT mapping FROM api_mappings WHERE tenant=? AND route=?',
+                                        scope).fetchone()[0])
         return json.loads(c.execute('SELECT mapping FROM tenants WHERE name=?',(self.tenant,)).fetchone()[0])
 
     def load(self, c, rid):
@@ -218,7 +226,10 @@ class Bridge:
         with self.tx() as c:
             runs = [json.loads(r[0]) for r in c.execute('SELECT data FROM runs WHERE tenant=? ORDER BY id DESC',(self.tenant,))]
             demo = sample().split('\r\n',1)[1]
-            return dict(tenant=self.tenant, demo=self.demo, mapping=self.mapping(c), selected=selected, runs=runs,
+            maps = {key:json.loads(value) for key,value in c.execute(
+                'SELECT route,mapping FROM api_mappings WHERE tenant=?',(self.tenant,))}
+            return dict(tenant=self.tenant, demo=self.demo, mapping=self.mapping(c), routeMappings=maps,
+                        selected=selected, runs=runs,
                         sample=render([[self.aliases.get(k,k) for k in SOURCE]]) + demo)
 
     def save(self, c, run):
@@ -244,14 +255,16 @@ class Bridge:
             record(draft, reason)
             self.save(c, draft)
 
-    def ingest(self, text, *, demo=False):
+    def ingest(self, text, *, demo=False, route=None):
         rows, hours = read_source(text, self.aliases)
         canonical = sorted([r[k] for k in SOURCE] for r in rows)
         fingerprint = digest(json.dumps(canonical).encode())
         with self.tx() as c:
             prior = c.execute('SELECT id FROM runs WHERE tenant=? AND fingerprint=?',(self.tenant,fingerprint)).fetchone()
             if prior:
-                require(not self.load(c,prior[0]).get('superseded'), 'Previously replaced file. Review the latest run.')
+                original = self.load(c,prior[0])
+                require(original.get('route') == route, 'Same input already exists on a different route.')
+                require(not original.get('superseded'), 'Previously replaced file. Review the latest run.')
                 return prior[0]
             period = rows[0]['period']
             self.open_week(c, period)
@@ -262,8 +275,12 @@ class Bridge:
             rid = c.execute('INSERT INTO runs(tenant,fingerprint) VALUES (?,?)',(self.tenant,fingerprint)).lastrowid
             run = dict(id=rid, period=period, hours=hours, rows=rows, version=0, events=[], created=now(),
                        batch=self.tenant+'-'+period+'-'+fingerprint[:12], digest=None)
-            transform(run, self.mapping(c))
-            record(run, f"Imported {len(rows)} entries · {hours} hours · {run['valid']} valid")
+            transform(run, self.mapping(c,route))
+            channel = ''
+            if route:
+                run.update(route=route, attempts=0)
+                channel = f"API {route['source']} → {route['target']} · "
+            record(run, channel + f"Imported {len(rows)} entries · {hours} hours · {run['valid']} valid")
             c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'source',text))
             self.save(c,run)
             return rid
@@ -282,21 +299,28 @@ class Bridge:
                             for r in active), 'Draft changed. Refresh before restoring.')
                 self.retire(c,run['period'])
                 run.update(superseded=False, reason=None)
-                transform(run,self.mapping(c))
+                transform(run,self.mapping(c,run.get('route')))
                 record(run,'Draft restored and revalidated with current mappings')
                 self.save(c,run)
                 return rid
             require(not run.get('superseded'), 'This batch was replaced. Review the latest import.')
             stage = {'map':'blocked','approve':'ready','deliver':'approved','ack':'delivered',
                      'reconcile':'delivered','sftp_receipt':'delivered','sftp':'delivered','sftp_hold':'delivered'}
-            if action == 'correct':
+            if run.get('route'):
+                require(action not in ('sftp','sftp_hold','sftp_receipt','ack','reconcile'),
+                        'Use the assigned API receipt channel.')
+            if action in ('api_attempt','api_hold','api_receipt'):
+                require(run.get('route') and run['state']=='delivered' and run['channel']=='api',
+                        'Stage the approved API file before sending.')
+            elif action == 'correct':
                 require(run['state'] in ('ready','blocked'), 'Only draft mappings can be corrected.')
             else:
                 require(stage.get(action) == run['state'], 'Action unavailable in this state.')
             if action in ('map', 'correct'):
                 group, key, value = body.get('group'), body.get('source'), body.get('target')
                 field = next((k for k,v in GROUPS.items() if v == group), None)
-                mapping = self.mapping(c)
+                route = run.get('route')
+                mapping = self.mapping(c,route)
                 require(field and identifier(key) and identifier(value)
                         and any(row[field]==key for row in run['rows']), 'Choose a source and valid target code.')
                 old = mapping[group].get(key)
@@ -307,9 +331,16 @@ class Bridge:
                     require(not old, 'Use the correction form to change an existing mapping.')
                 require(group != 'workers' or value not in mapping[group].values(), 'Employee already mapped.')
                 mapping[group][key] = value
-                c.execute('UPDATE tenants SET mapping=? WHERE name=?',(json.dumps(mapping),self.tenant))
+                scope = route['fingerprint'] if route else None
+                if scope:
+                    c.execute('UPDATE api_mappings SET mapping=? WHERE tenant=? AND route=?',
+                              (json.dumps(mapping),self.tenant,scope))
+                else:
+                    c.execute('UPDATE tenants SET mapping=? WHERE name=?',(json.dumps(mapping),self.tenant))
                 for (data,) in c.execute('SELECT data FROM runs WHERE tenant=?',(self.tenant,)).fetchall():
                     other = json.loads(data)
+                    if other.get('route',{}).get('fingerprint') != scope:
+                        continue
                     if (other['state'] in ('blocked','ready') and not other.get('superseded')
                             and any(r[field]==key for r in other['rows'])):
                         transform(other,mapping)
@@ -332,8 +363,14 @@ class Bridge:
                 artifact = self.file(c,run,'export')
                 if action == 'deliver':
                     c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'outbox',artifact))
-                    run.update(state='delivered',channel='local')
+                    run.update(state='delivered',channel='api' if run.get('route') else 'local')
                     record(run,'Staged in local outbox · awaiting receipt')
+                elif action == 'api_attempt':
+                    run['attempts'] += 1
+                    record(run, f"API attempt {run['attempts']} · check {run['route']['target']} for receipt")
+                elif action == 'api_hold':
+                    run['api_confirmed'] = body['confirmed']
+                    record(run, 'API held · '+body['reason'])
                 elif action == 'sftp':
                     destination = body.get('destination')
                     require(isinstance(destination, str) and re.fullmatch('[0-9a-f]{64}', destination),
@@ -348,6 +385,8 @@ class Bridge:
                     record(run, 'SFTP export verified · awaiting receipt' if body.get('pending')
                            else 'SFTP result unconfirmed · inspect the transfer before retrying')
                 else:
+                    if action == 'api_receipt':
+                        run['api_confirmed'] = True
                     simulated = action == 'ack'
                     require((action == 'sftp_receipt') == (run['channel'] == 'sftp'),
                             'Use the assigned receipt channel.')
@@ -367,7 +406,8 @@ class Bridge:
                         raise
                     c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'receipt',receipt))
                     run.update(state='reconciled')
-                    record(run,('Simulated' if simulated else 'SFTP' if action == 'sftp_receipt' else 'Manual')+' receipt matched every entry · '+run['hours']+' hours')
+                    label = {'ack':'Simulated','sftp_receipt':'SFTP','api_receipt':'API','reconcile':'Manual'}
+                    record(run,label[action]+' receipt matched every entry · '+run['hours']+' hours')
             self.save(c,run)
             return rid
 

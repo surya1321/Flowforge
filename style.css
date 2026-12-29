@@ -125,3 +125,41 @@ footer{margin:20px 0;color:var(--slate);font-size:13px}
 }
 #edit{margin:13px 0;padding-top:10px;border-top:1px solid var(--line)}
 #edit summary{cursor:pointer;font-size:13px;color:var(--blue);font-weight:600}
+#apiHint{margin:0 0 18px;font-size:13px}
+#apiHint code{background:#e8edf8;border-radius:4px;padding:2px 5px;color:var(--ink)}
+#apiRoute{margin:0 0 22px;background:linear-gradient(100deg,#fff 40%,#f3f8ff);border-color:#cad8f1}
+.routeHeading,#activeRoute,.endpointDetail{display:flex;align-items:center;gap:9px}
+.routeHeading{justify-content:space-between;gap:8px;flex-wrap:wrap;padding:18px 22px 0}
+.routeHeading .tag{color:var(--mint);background:#dcf8ef}
+.routeFields{display:grid;align-items:start;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) 175px auto;gap:20px;padding:16px 22px}
+.routeFields label{display:block;font-size:13px;font-weight:600;color:var(--slate);margin-bottom:6px}
+.routeFields select,.routeFields input,.routeFields button{width:100%;height:43px;font-size:14px}
+.routeFields select{font-size:15px}
+.routeFields button{margin-top:25.5px}
+.routeArrow{margin-top:31px;color:#6782d5}
+.endpointDetail{flex-wrap:wrap;margin-top:8px;gap:5px 8px;font-size:12px;color:var(--slate)}
+.endpointDetail b{color:var(--blue);background:#e8edff;padding:1px 5px;border-radius:4px;font-size:11px}
+#targetDetail b{color:var(--mint);background:#dcf8ef}
+.endpointDetail code{color:#293957;overflow-wrap:anywhere}
+.endpointDetail span{border-left:1px solid #d2dcec;padding-left:8px}
+#routeHelp{font-size:13px;background:#f5f8fe;border-top:1px solid #e6edf8;padding:10px 22px}
+#activeRoute{gap:6px;min-width:0;color:var(--slate);font-weight:600;font-size:13px;overflow-wrap:anywhere}
+#activeRoute svg{color:var(--blue);flex-shrink:0}
+@media(max-width:1000px){
+ .routeFields{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px}
+ .routeDate{grid-column:1}
+ #pull{grid-column:3}
+}
+@media(max-width:660px){
+ .routeFields{grid-template-columns:minmax(0,1fr);padding:12px 16px 16px;gap:14px}
+ .routeArrow{display:none}
+ .routeHeading{padding:16px 16px 0}
+ .routeHeading .tag{font-size:11px}
+ #routeHelp{padding:10px 16px}
+ #pull{grid-column:1;margin:0}
+ .routeFields select,.routeFields input{min-width:0;appearance:auto}
+ .endpoint,.routeDate{min-width:0}
+ .endpointDetail{margin-top:5px}
+ #activeRoute{order:2;width:100%;padding-top:3px}
+}
+.endpointDetail small{width:100%;font-size:12px;overflow-wrap:anywhere}

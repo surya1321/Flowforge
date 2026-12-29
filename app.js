@@ -98,16 +98,56 @@ function suggest() {
   if (!row) return
   const sample = workspace.demo && row.group==='codes' && row.source==='NIGHT'
   $('target').value = sample ? 'SHIFT' : ''
-  $('suggestion').textContent = (sample ? 'SHIFT is an example. ' : '') + 'Verify this match before applying to this workspace’s blocked batches and future imports.'
+  $('suggestion').textContent = (sample ? 'SHIFT is an example. ' : '') +
+    (run.route ? 'Verify this match for open drafts and future imports on this route only.'
+               : 'Verify this match for open file drafts and future file imports in this workspace.')
 }
 
 function activeDraft() {
   return workspace.runs.find(r=>r.period===run.period && !r.superseded && ['ready','blocked'].includes(r.state))
 }
 
+function describeEndpoint(select, details, list) {
+  const endpoint=list.find(item=>item.name===select.value)
+  details.replaceChildren()
+  if (!endpoint) return
+  const tail=endpoint.method==='PUT' && !endpoint.path.includes('{') ? '/{batch}' : ''
+  details.append(node('b',endpoint.method),node('code',endpoint.path+tail),
+    node('span',endpoint.auth==='key'?'API key':'Bearer token'))
+  if (endpoint.receipt) {
+    details.append(node('small','Receipt · GET '+endpoint.receipt+'/{batch}'))
+  }
+}
+
+function showConnectors() {
+  const connectors=workspace.connectors
+  $('apiHint').hidden = showMaps || !!connectors
+  $('apiRoute').hidden = showMaps || !connectors
+  $('import').classList.toggle('primary', !connectors || showMaps)
+  if (!connectors || showMaps) return
+  $('routeTitle').textContent=run?'Next API import':'Import from an API'
+  $('apiMode').textContent=connectors.lab?'Local API lab · Synthetic data':'Local APIs · Synthetic data'
+  $('routeHelp').textContent=run
+    ? 'These choices apply to the next import. Each run keeps its original route.'
+    : 'Choose a route to load a week of time entries. Review and approve the batch before sending it.'
+  for (const [select,details,list] of [
+    [$('apiSource'),$('sourceDetail'),connectors.sources],
+    [$('apiTarget'),$('targetDetail'),connectors.targets]
+  ]) {
+    const previous=select.value
+    select.replaceChildren(...list.map(item=>new Option(item.name,item.name)))
+    if (list.some(item=>item.name===previous)) select.value=previous
+    select.onchange=()=>describeEndpoint(select,details,list)
+    select.onchange()
+  }
+}
+
 function showRun() {
   const state = run.state
-  $('state').textContent = run.superseded ? 'replaced' : state
+  const route = run.route
+  $('activeRoute').hidden = !route
+  $('activeRoute').querySelector('span').textContent=route ? route.source+' → '+route.target : ''
+  $('state').textContent = run.superseded ? 'replaced' : route && state==='delivered' ? 'staged' : state
   $('state').dataset.value = state
   const stage = Object.keys(stages).indexOf(state)
   $('progress').replaceChildren()
@@ -130,8 +170,20 @@ function showRun() {
     $('stats').append(card)
   }
   const sftp = run.channel==='sftp'
+  const retry = run.attempts > 0
+  const available = route && workspace.connectors?.targets.some(t=>t.name===route.target)
   const [heading,hint] = run.superseded
     ? [run.reason || 'Draft replaced','Check the current run before restoring. Approved weeks cannot be replaced.']
+    : route && state==='delivered' && !available
+      ? ['API unavailable','Restart the console with the original connectors to finish this run.']
+    : route && state==='delivered'
+      ? [retry?'Check delivery':'Ready to send','Use the original '+route.target+' endpoint. Reconciliation requires a matching receipt for every entry.']
+    : route && state==='ready'
+      ? ['Ready for approval','Review the hours from '+route.source+' and the payroll mappings for '+route.target+'. Approval locks this week.']
+    : route && state==='approved'
+      ? ['File locked','Stage the approved file in the local outbox before sending it to '+route.target+'.']
+    : route && state==='reconciled'
+      ? ['API receipt verified',route.target+' returned a matching receipt for every entry. Review the audit log for details.']
     : run.channel==='manual' && state==='delivered'
       ? ['Receipt needs attention','Check the activity log. Upload a corrected receipt for the same export.']
     : !workspace.demo && state==='delivered' && !sftp
@@ -152,6 +204,9 @@ function showRun() {
   existing = [...mapped.values()]
   $('edit').hidden = !['ready','blocked'].includes(state) || !existing.length || !!run.superseded
   $('edit').open = false
+  $('correctionScope').textContent=route
+    ? 'Only affected drafts and future imports on this route will change. Approved files stay locked.'
+    : 'This updates affected file drafts and future file imports. Approved files stay locked.'
   $('existing').replaceChildren(...existing.map(({title,source,previous},i)=>
     new Option(title+' · '+source+' → '+previous,i)))
   $('replacement').value=''
@@ -160,8 +215,10 @@ function showRun() {
   suggest()
   $('approve').hidden = state!=='ready'
   $('deliver').hidden = state!=='approved'
-  $('match').hidden = state!=='delivered' || sftp
-  $('ack').hidden = !workspace.demo || state!=='delivered' || run.channel!=='local'
+  $('sync').hidden = !available || state!=='delivered'
+  $('sync').textContent = retry?'Retry and verify':'Send and verify'
+  $('match').hidden = !!route || state!=='delivered' || sftp
+  $('ack').hidden = !!route || !workspace.demo || state!=='delivered' || run.channel!=='local'
   const current = activeDraft()
   $('restore').hidden = !run.superseded || !current
   if (run.superseded && current) $('restore').textContent = 'Restore this draft in place of run '+current.id
@@ -184,10 +241,11 @@ function render(id) {
   $('crosswalk').hidden = !showMaps
   const prev = run?.id
   run = workspace.runs.find(r=>r.id===id) || workspace.runs[0]
-  $('welcome').hidden = showMaps || !!run
+  showConnectors()
+  $('welcome').hidden = showMaps || !!run || !!workspace.connectors
   $('session').hidden = showMaps || !run
   const demo = $('demo')
-  demo.hidden = showMaps || !!run || !workspace.demo
+  demo.hidden = showMaps || !!run || !workspace.demo || !!workspace.connectors
   $('sample').hidden = !workspace.demo
   if (!workspace.demo) {
     $('welcome').querySelector('h2').textContent='Review your first time file.'
@@ -198,7 +256,7 @@ function render(id) {
   else document.querySelector('footer').append(demo)
   demo.classList.toggle('primary', !run)
   $('runs').replaceChildren(...workspace.runs.map(r=>new Option(
-    'Run '+r.id+' · Week ending '+r.period+' · '+(r.superseded?'replaced':r.state), r.id
+    'Run '+r.id+' · Week ending '+r.period+' · '+(r.superseded?'replaced':r.route && r.state==='delivered'?'staged':r.state), r.id
   )))
   if (run) {
     $('runs').value = run.id
@@ -211,12 +269,24 @@ function render(id) {
   }
   if (showMaps) {
     $('groups').replaceChildren()
+    const route=run?.route
+    const mapping=route ? workspace.routeMappings?.[route.fingerprint] : workspace.mapping
+    $('mappingScope').textContent=route
+      ? 'Run '+run.id+' · '+route.source+' → '+route.target
+      : 'File imports'
+    $('mappingHelp').textContent=route
+      ? 'These mappings apply to matching drafts and future imports on this route. Select another run in Payroll runs to see its mappings.'
+      : 'These mappings apply to file imports. Open a blocked run to resolve a missing value.'
+    if (!mapping) {
+      $('mappingHelp').textContent='The mappings for this route are unavailable. Check the active configuration.'
+      return
+    }
     for (const [group,title] of Object.values(groups)) {
       const section = node('section',undefined,'panel')
       const table = node('table'), header = node('tr')
       header.append(node('th','Source'),node('th','Payroll'))
       table.append(header)
-      for (const [k,v] of Object.entries(workspace.mapping[group])) {
+      for (const [k,v] of Object.entries(mapping[group])) {
         const line = node('tr')
         line.append(node('td',k),node('td',v))
         table.append(line)
@@ -246,7 +316,7 @@ async function request(op='',body={},download=false) {
     if (op && !download) {
       options.method='POST'
       headers['Content-Type']='application/json'
-      if (!['import','demo'].includes(op)) Object.assign(body,{id:run.id,version:run.version})
+      if (!['import','demo','pull'].includes(op)) Object.assign(body,{id:run.id,version:run.version})
       options.body=JSON.stringify(body)
     }
     const res=await fetch('/api'+(op?'/'+op:''), options)
@@ -262,7 +332,7 @@ async function request(op='',body={},download=false) {
     const data=await res.json()
     if (!res.ok) {
       // Failed receipts also add an audit event and advance the run version.
-      if (op==='reconcile' && res.status===400) {
+      if (op==='sync' || (op==='reconcile' && res.status===400)) {
         const latest=await fetch('/api',{headers:{Authorization:headers.Authorization}})
         if (latest.ok) {
           workspace=await latest.json()
@@ -279,6 +349,9 @@ async function request(op='',body={},download=false) {
       $('filter').value='all'
     }
     render(workspace.selected ?? run?.id)
+    if (op==='pull' && run && window.matchMedia('(max-width: 840px)').matches) {
+      $('session').scrollIntoView({block:'start'})
+    }
     $('notice').textContent=run?'Run '+run.id+' '+run.state:'Ready'
   } catch {
     fail('Could not confirm the current state. Check the local server and refresh before retrying.')
@@ -288,7 +361,11 @@ async function request(op='',body={},download=false) {
   }
 }
 
-for (const id of ['demo','approve','deliver','ack']) $(id).onclick=()=>request(id)
+$('apiRoute').onsubmit=e=>{
+  e.preventDefault()
+  request('pull',{source:$('apiSource').value,target:$('apiTarget').value,period:$('apiPeriod').value})
+}
+for (const id of ['demo','approve','deliver','ack','sync']) $(id).onclick=()=>request(id)
 for (const id of ['export','receipt','audit']) $(id).onclick=()=>request(run.id+'/'+id,{},id)
 for (const [id,file,op] of [['import','upload','import'],['match','receiptFile','reconcile']]) {
   $(id).onclick=()=>$(file).click()

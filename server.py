@@ -1,5 +1,6 @@
 """Local, single-operator payroll review and isolated file exchange."""
 import argparse
+from contextlib import ExitStack
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from connectors import Routes
 from payroll import Bridge, Invalid, require
 from transport import Pending, destination_id, exchange
 
@@ -35,6 +37,11 @@ class Console(BaseHTTPRequestHandler):
 
     def handle_request(self):
         bridge = self.server.bridge
+        routes = self.server.routes
+
+        def snapshot(rid=None):
+            return dict(bridge.view(rid), connectors=routes.describe() if routes else None)
+
         host = f'127.0.0.1:{self.server.server_port}'
         if self.headers.get('Host') != host or self.headers.get('Origin', 'http://'+host) != 'http://'+host:
             return self.reply(403, {'error': 'Local requests only.'})
@@ -50,7 +57,7 @@ class Console(BaseHTTPRequestHandler):
                                       ('Bearer '+self.server.token).encode()):
             return self.reply(401, {'error': 'Open the current private URL from your terminal.'})
         if get and self.path == '/api':
-            return self.reply(200, bridge.view())
+            return self.reply(200, snapshot())
         download = re.fullmatch(r'/api/(\d+)/(export|audit|receipt)', self.path)
         if get and download:
             rid, kind = download.groups()
@@ -58,7 +65,7 @@ class Console(BaseHTTPRequestHandler):
             return self.reply(200, bridge.download(int(rid),kind).encode(),
                               'text/plain' if kind == 'audit' else 'text/csv',
                               f'run-{rid}-{kind}.{extension}')
-        match = re.fullmatch('/api/(demo|import|map|correct|approve|deliver|ack|reconcile|restore)', self.path)
+        match = re.fullmatch('/api/(demo|import|map|correct|approve|deliver|ack|reconcile|restore|pull|sync)', self.path)
         if get or not match:
             return self.reply(404, {'error': 'Unknown request.'})
         length = int(self.headers.get('Content-Length', '0'))
@@ -66,7 +73,15 @@ class Console(BaseHTTPRequestHandler):
         payload = json.loads(self.rfile.read(length) or b'{}')
         require(isinstance(payload, dict), 'Expected a JSON object.')
         action = match[1]
-        if action in ('demo', 'import'):
+        if action in ('pull','sync'):
+            require(routes, 'Start with --api-lab or register local endpoints using --connectors.')
+            if action == 'pull':
+                require(set(payload) == {'source','target','period'}, 'Supply only source, target and period.')
+                rid = routes.pull(bridge,payload['source'],payload['target'],payload['period'])
+            else:
+                require(set(payload) == {'id','version'}, 'Use the original route for delivery.')
+                rid = routes.sync(bridge,payload['id'],payload['version'])
+        elif action in ('demo', 'import'):
             if action == 'demo':
                 require(bridge.demo, 'The guided example requires a demo workspace.')
                 rid = bridge.ingest(bridge.view()['sample'], demo=True)
@@ -75,7 +90,7 @@ class Console(BaseHTTPRequestHandler):
         else:
             rid = bridge.change(payload.get('id'), payload.get('version'), action,
                                 **{k:payload[k] for k in ('csv','group','source','target','current','currentVersion','previous') if k in payload})
-        return self.reply(200, bridge.view(rid))
+        return self.reply(200, snapshot(rid))
 
     def dispatch(self):
         try:
@@ -90,9 +105,10 @@ class Console(BaseHTTPRequestHandler):
     do_GET = do_POST = dispatch
 
 
-def serve(bridge, port=0):
+def serve(bridge, port=0, routes=None):
     http = ThreadingHTTPServer(('127.0.0.1', port), Console)
     http.bridge = bridge
+    http.routes = routes
     http.token = secrets.token_urlsafe(32)
     return http
 
@@ -133,6 +149,9 @@ def main():
     parser.add_argument('--profile', type=Path, help='Frozen JSON crosswalk and source aliases')
     parser.add_argument('--send', type=int, help='Staged run ID for local SFTP')
     parser.add_argument('--config', type=Path, help='Private loopback SFTP JSON settings')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--api-lab', action='store_true', help='Start four synthetic loopback APIs')
+    modes.add_argument('--connectors', type=Path, help='Named local HTTP connection settings')
     args = parser.parse_args()
     try:
         profile = read_profile(args.profile) if args.profile else {}
@@ -142,7 +161,15 @@ def main():
             send(bridge, args.send, json.loads(args.config.read_text()))
             print('Verified SFTP receipt and reconciled every line.')
             return
-        with serve(bridge, args.port) as http:
+        with ExitStack() as stack:
+            routes = None
+            if args.api_lab:
+                from api_lab import lab
+                config = stack.enter_context(lab(str(bridge.db)+'.providers.sqlite3'))
+                routes = Routes(config)
+            elif args.connectors:
+                routes = Routes.from_file(args.connectors, bridge.tenant)
+            http = stack.enter_context(serve(bridge, args.port, routes))
             print(f'http://127.0.0.1:{http.server_port}/#{http.token}', flush=True)
             http.serve_forever()
     except Pending as exc:
