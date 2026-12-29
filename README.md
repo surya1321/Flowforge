@@ -4,6 +4,12 @@ A local console for engineers who move weekly approved time into payroll staging
 
 **Synthetic data only.** This is a working local prototype. It does not calculate pay, authorize time in the source system, submit payroll, or connect to a vendor. No model, API account, cloud service or production credential is needed.
 
+## Build a connector and check automation
+
+Run `python server.py --port 0` and select **Connector builder**. Load the sample OpenAPI documents, check the field suggestions and download the proposed registry. Choose **Run lab checks** or run `python prove.py` for a no-input exercise of all four synthetic API pairs. The separate weekly command stops for human review and can release an approved test batch on a later invocation.
+
+[Builder, unattended tests and weekly job](BUILDER.md)
+
 ## Try API-to-API delivery
 
 Run `python server.py --api-lab --port 0` and open the printed private address. Choose a time source and a payroll destination independently. Review, approve, stage and send the batch. Four synthetic HTTP services use distinct endpoints, credentials and JSON formats. They run locally in the server process with an independent receiver database.

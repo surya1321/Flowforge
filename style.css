@@ -163,3 +163,58 @@ footer{margin:20px 0;color:var(--slate);font-size:13px}
  #activeRoute{order:2;width:100%;padding-top:3px}
 }
 .endpointDetail small{width:100%;font-size:12px;overflow-wrap:anywhere}
+
+/* Connector builder */
+.studioTop,.fieldPair{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:18px;align-items:start}
+.fieldPair{grid-template-columns:repeat(2,minmax(0,1fr));margin:14px 0}
+#studio{overflow-wrap:anywhere}
+#studio p{font-size:13px;margin-top:8px}
+.studioHeading,.registry label,#proofCases li{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.contracts,.labProof,.registry{padding:20px}
+.contracts{background:linear-gradient(115deg,#fff 45%,#f0f5ff)}
+.labProof{border-top:3px solid var(--mint)}
+.labProof .tag{background:#dcf8ef;color:var(--mint)}
+.labProof p{margin-bottom:18px}
+#proofSummary{color:var(--mint);font-size:13px}
+#proofSummary.held{color:#874505}
+#proofCases,#designIssues{padding:0;margin:14px 0 0;list-style:none}
+#proofCases li{padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+#proofCases li:last-child{padding-bottom:0}
+#designIssues{background:#fff2db;color:#874505;padding:12px;border-radius:8px;font-size:13px}
+.filePair{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px;align-items:center;color:var(--blue);margin:18px 0}
+.filePair label{position:relative;display:grid;gap:5px;padding:14px;border-radius:10px;border:1px dashed #94aee6;background:white;font-size:13px}
+.filePair label:hover{background:#f3f7ff}
+.filePair label:focus-within{outline:3px solid #7394f7;outline-offset:2px}
+.filePair input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#studio :disabled{opacity:.5;cursor:not-allowed}
+#designStatus,.fieldEntry small{font-size:12px;color:var(--slate)}
+#specReview{margin-top:24px}
+.contractName{padding:18px;background:#f9fbff}
+.contractName h3{margin-top:5px;font-size:17px;letter-spacing:-.35px}
+.contractName .eyebrow{color:var(--blue)}
+#target-fields .eyebrow{color:var(--mint)}
+.fieldEntry{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,.85fr);gap:12px;align-items:center;border-top:1px solid var(--line);padding:8px 18px;font-size:13px}
+.fieldEntry select{width:100%;min-height:34px;padding:5px 8px}
+.fieldEntry.unresolved{background:#fffbf2}
+.fieldEntry.unresolved small{color:#874505}
+.registry label{justify-content:flex-start;flex-wrap:nowrap;cursor:pointer;font-weight:600}
+#reviewed{margin:0;min-height:0;flex:none;width:17px;height:17px;accent-color:var(--blue)}
+@media(max-width:960px){
+ .header{gap:14px}
+ nav{gap:4px}
+ nav button{font-size:13px;padding:10px 6px}
+ .studioTop,.fieldPair{grid-template-columns:minmax(0,1fr);gap:12px}
+}
+@media(max-width:720px){
+ .header{flex-wrap:wrap;padding-top:12px;gap:4px}
+ nav{order:1;width:100%;justify-content:space-between}
+ nav button{padding:12px 0;margin:0;font-size:clamp(11px,3.4vw,14px);letter-spacing:-.25px}
+ .filePair{grid-template-columns:minmax(0,1fr);margin:12px 0}
+ .filePair svg{display:none}
+ .contracts,.labProof,.registry,.contractName{padding:15px}
+ .fieldEntry{padding:10px 15px;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:3px 8px}
+ .fieldEntry small{grid-column:1;grid-row:2}
+ .fieldEntry select{grid-column:2;grid-row:1/3}
+ #downloadRegistry{width:100%}
+}
+.contractName>small{display:block;font-size:12px;color:var(--slate);margin-top:4px}

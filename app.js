@@ -40,7 +40,7 @@ const stages = {
   delivered: ['Check the receipt','Upload the exported CSV with an additional status column set to accepted, or try a simulated receipt.'],
   reconciled: ['Reconciled','The receipt matched every entry and hour. See Activity for the receipt source.']
 }
-let workspace, run, missing, existing, busy = false, showMaps = false
+let workspace, run, missing, existing, busy = false, view = 'work'
 
 function node(tag, text, className) {
   const item = document.createElement(tag)
@@ -121,6 +121,7 @@ function describeEndpoint(select, details, list) {
 
 function showConnectors() {
   const connectors=workspace.connectors
+  const showMaps=view!=='work'
   $('apiHint').hidden = showMaps || !!connectors
   $('apiRoute').hidden = showMaps || !connectors
   $('import').classList.toggle('primary', !connectors || showMaps)
@@ -235,17 +236,18 @@ function showRun() {
 
 function render(id) {
   $('tenant').textContent = workspace.tenant
-  $('work').setAttribute('aria-pressed',!showMaps)
-  $('maps').setAttribute('aria-pressed',showMaps)
-  $('title').textContent = showMaps?'Mappings':'Time to payroll'
-  $('crosswalk').hidden = !showMaps
+  for (const id of ['work','maps','builder']) $(id).setAttribute('aria-pressed',view===id)
+  $('title').textContent = {work:'Time to payroll',maps:'Mappings',builder:'Connector builder'}[view]
+  $('studio').hidden = view!=='builder'
+  $('payrollActions').hidden = view==='builder'
+  $('crosswalk').hidden = view!=='maps'
   const prev = run?.id
   run = workspace.runs.find(r=>r.id===id) || workspace.runs[0]
   showConnectors()
-  $('welcome').hidden = showMaps || !!run || !!workspace.connectors
-  $('session').hidden = showMaps || !run
+  $('welcome').hidden = view!=='work' || !!run || !!workspace.connectors
+  $('session').hidden = view!=='work' || !run
   const demo = $('demo')
-  demo.hidden = showMaps || !!run || !workspace.demo || !!workspace.connectors
+  demo.hidden = view!=='work' || !!run || !workspace.demo || !!workspace.connectors
   $('sample').hidden = !workspace.demo
   if (!workspace.demo) {
     $('welcome').querySelector('h2').textContent='Review your first time file.'
@@ -267,7 +269,7 @@ function render(id) {
     }
     showRun()
   }
-  if (showMaps) {
+  if (view==='maps') {
     $('groups').replaceChildren()
     const route=run?.route
     const mapping=route ? workspace.routeMappings?.[route.fingerprint] : workspace.mapping
@@ -304,11 +306,20 @@ function fail(message) {
   $('error').textContent=message
   $('error').scrollIntoView({block:'nearest'})
 }
+function lockControls() {
+  busy=true
+  const active=document.querySelectorAll('button:enabled,input:enabled,select:enabled')
+  for (const el of active) el.disabled=true
+  return ()=>{
+    busy=false
+    for (const el of active) el.disabled=false
+    builderControls()
+  }
+}
+
 async function request(op='',body={},download=false) {
   if (busy) return
-  busy=true
-  const toggle = flag=>document.querySelectorAll('button,input,select').forEach(el=>el.disabled=flag)
-  toggle(true)
+  const restore=lockControls()
   $('error').hidden=true
   try {
     const headers={Authorization:'Bearer '+token}
@@ -343,7 +354,7 @@ async function request(op='',body={},download=false) {
       return
     }
     workspace=data
-    if (op) showMaps=false
+    if (op) view='work'
     if (['map','correct','restore'].includes(op)) {
       $('search').value=''
       $('filter').value='all'
@@ -356,8 +367,7 @@ async function request(op='',body={},download=false) {
   } catch {
     fail('Could not confirm the current state. Check the local server and refresh before retrying.')
   } finally {
-    busy=false
-    toggle(false)
+    restore()
   }
 }
 
@@ -405,9 +415,194 @@ $('sample').onclick=()=>{ if(workspace) save(new Blob([workspace.sample],{type:'
 $('runs').onchange=e=>render(Number(e.target.value))
 $('filter').onchange=$('search').oninput=showTable
 $('refresh').onclick=()=>request()
-$('work').onclick=$('maps').onclick=e=>{
+// The builder never installs a registry. Its uploads and test results stay separate
+// from the active workspace and are discarded on reload.
+let designInput = null, registry = null
+const sides = ['source','target']
+const fileInput = side => $(side==='source'?'specSource':'specTarget')
+
+function builderControls() {
+  $('design').disabled = busy || !sides.every(side=>fileInput(side).files.length)
+  $('reviewed').disabled = busy || !registry
+  $('downloadRegistry').disabled = busy || !registry || !$('reviewed').checked
+}
+
+function invalidateDesign(clear) {
+  registry = null
+  $('reviewed').checked = false
+  $('designIssues').hidden = true
+  $('recheck').hidden = clear
+  if (clear) {
+    designInput = null
+    $('specReview').hidden = true
+    for (const side of sides) $(side+'-fields').replaceChildren()
+  }
+  builderControls()
+}
+
+for (const side of sides) {
+  fileInput(side).onchange=()=>{
+    invalidateDesign(true)
+    $('error').hidden = true
+    for (const id of sides) {
+      $(id+'File').textContent = fileInput(id).files[0]?.name || 'Select '+id+' JSON'
+    }
+    $('designStatus').textContent = $('design').disabled ? 'Choose both files to continue.' : 'Ready to analyze'
+  }
+}
+
+function contractFields(side, endpoint) {
+  const section = $(side+'-fields')
+  const header = node('div',undefined,'contractName')
+  header.append(node('span',side==='source'?'TIME SOURCE':'PAYROLL DESTINATION','eyebrow'),
+    node('h3',endpoint.name))
+  const details = node('div',undefined,'endpointDetail')
+  describeEndpoint({value:endpoint.name},details,[endpoint])
+  header.append(details)
+  header.append(node('small','127.0.0.1:'+endpoint.port+' · '+endpoint.account+' · '+endpoint.token_env))
+  if (side==='target') {
+    header.append(node('small','Receipt · GET '+endpoint.receipt_path+'/{batch}'))
+  }
+  section.replaceChildren(header)
+  for (const field of endpoint.fields) {
+    const label = node('label',undefined,'fieldEntry')
+    const select = node('select')
+    select.name = field.key
+    select.setAttribute('aria-label',side+' field for '+field.key)
+    select.append(new Option('Choose a field',''), ...field.choices.map(value=>new Option(value,value)))
+    select.value = field.wire || ''
+    label.classList.toggle('unresolved',!select.value)
+    const basis = node('small',field.basis)
+    label.append(node('b',field.key),select,basis)
+    select.onchange=()=>{
+      invalidateDesign(false)
+      select.dataset.edited='true'
+      label.classList.toggle('unresolved',!select.value)
+      basis.textContent = select.value?'Edited':'Needs a match'
+      $('designStatus').textContent='Validate your changes before downloading.'
+      $('error').hidden=true
+    }
+    section.append(label)
+  }
+}
+
+function showDesign(result) {
+  const valid = !!result.registry && !result.issues.length
+  for (const side of sides) contractFields(side,result[side])
+  $('designIssues').replaceChildren(...result.issues.map(issue=>node('li',issue)))
+  $('designIssues').hidden = !result.issues.length
+  $('recheck').hidden = valid
+  $('specReview').hidden=false
+  $('designStatus').textContent=valid?'Review the suggested mappings below.':'Resolve the flagged mappings below.'
+  registry = valid ? result.registry : null
+}
+
+async function analyze(kind) {
+  if (kind==='recheck') {
+    const overrides = {}
+    for (const side of sides) {
+      const selected = [...$(side+'-fields').querySelectorAll('select')]
+      const blank = selected.find(el=>!el.value)
+      if (blank) {
+        blank.focus()
+        $('designStatus').textContent='Choose a declared field for each mapping.'
+        return
+      }
+      overrides[side] = Object.fromEntries(selected.filter(el=>el.dataset.edited).map(el=>[el.name,el.value]))
+    }
+    // Keep prior explicit decisions across successive validations.
+    for (const side of sides) Object.assign(designInput.overrides[side],overrides[side])
+    invalidateDesign(false)
+  } else {
+    invalidateDesign(true)
+    const overrides={source:{},target:{}}
+    if (kind==='example') {
+      for (const side of sides) {
+        fileInput(side).value=''
+        $(side+'File').textContent=side+'.openapi.json · Example'
+      }
+      designInput={example:true,overrides}
+    } else {
+      const files = sides.map(side=>fileInput(side).files[0])
+      if (files.some(file=>!file || !file.size || file.size>500000)) {
+        throw new Error('Select two nonempty JSON files of up to 500,000 bytes each.')
+      }
+      const [source,target] = await Promise.all(files.map(async file=>{
+        const raw=await file.arrayBuffer()
+        return new TextDecoder('utf-8',{fatal:true}).decode(raw)
+      }))
+      designInput={source,target,overrides}
+    }
+  }
+  showDesign(await builderPost('design',designInput))
+}
+
+async function builderPost(path,body) {
+  const res=await fetch('/api/'+path,{
+    method:'POST', headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  })
+  if (res.status===401 || res.status===403) {
+    throw new Error('Access expired. Open the private launch URL printed by the server.')
+  }
+  const data=await res.json()
+  if (!res.ok) throw new Error(data.error || 'Unable to process request.')
+  return data
+}
+
+async function proveRoutes() {
+  $('proofCases').hidden=true
+  $('proofSummary').classList.remove('held')
+  $('proofSummary').textContent='Running four isolated tests…'
+  const {passed,total,cases}=await builderPost('prove',{})
+  $('proofCases').replaceChildren(...cases.map(item=>{
+    const line=node('li',item.source+' → '+item.target)
+    const done=item.state==='reconciled'
+    line.append(node('span',done?item.hours+' h · Reconciled':'Held · '+(item.stage || 'check'),'flag '+(done?'ok':'warn')))
+    return line
+  }))
+  $('proofCases').hidden=false
+  $('proofSummary').textContent=passed+' of '+total+' passed'
+  $('proofSummary').classList.toggle('held',passed!==total)
+}
+
+async function studioAction(kind) {
+  if (busy || !workspace) return
+  const restore = lockControls()
+  $('error').hidden=true
+  const proving = kind==='prove'
+  try {
+    if (proving) await proveRoutes()
+    else {
+      $('designStatus').textContent='Checking contracts…'
+      await analyze(kind)
+    }
+  } catch (err) {
+    if (proving) {
+      $('proofSummary').textContent='Lab unavailable'
+      $('proofSummary').classList.add('held')
+    } else $('designStatus').textContent='Check your specifications and try again.'
+    fail(err instanceof TypeError ? 'Check the local server and UTF-8 file encoding.' : err.message)
+  } finally {
+    restore()
+  }
+}
+
+$('builderExample').onclick=()=>studioAction('example')
+$('design').onclick=()=>studioAction('files')
+$('recheck').onclick=()=>studioAction('recheck')
+$('prove').onclick=()=>studioAction('prove')
+$('reviewed').onchange=builderControls
+$('downloadRegistry').onclick=()=>{
+  if (!busy && registry && $('reviewed').checked) {
+    save(new Blob([JSON.stringify(registry,null,2)+'\n'],{type:'application/json'}),'connectors.json')
+  }
+}
+
+$('work').onclick=$('maps').onclick=$('builder').onclick=e=>{
   if(!workspace) return
-  showMaps=e.currentTarget.id==='maps'
+  view=e.currentTarget.id
+  $('error').hidden=true
   render(run?.id)
 }
 request()

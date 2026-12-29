@@ -8,8 +8,10 @@ import secrets
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 
-from connectors import Routes
+from connectors import Routes, unique
+from spec_builder import design
 from payroll import Bridge, Invalid, require
 from transport import Pending, destination_id, exchange
 
@@ -65,14 +67,28 @@ class Console(BaseHTTPRequestHandler):
             return self.reply(200, bridge.download(int(rid),kind).encode(),
                               'text/plain' if kind == 'audit' else 'text/csv',
                               f'run-{rid}-{kind}.{extension}')
-        match = re.fullmatch('/api/(demo|import|map|correct|approve|deliver|ack|reconcile|restore|pull|sync)', self.path)
+        match = re.fullmatch('/api/(demo|import|map|correct|approve|deliver|ack|reconcile|restore|pull|sync|design|prove)', self.path)
         if get or not match:
             return self.reply(404, {'error': 'Unknown request.'})
         length = int(self.headers.get('Content-Length', '0'))
-        require(0 <= length <= 1500000, 'Invalid request size.')
-        payload = json.loads(self.rfile.read(length) or b'{}')
+        # JSON wraps two escaped specifications. Bound each decoded document separately.
+        limit = 2_100_000 if match[1]=='design' else 1_500_000
+        require(0 <= length <= limit, 'Invalid request size.')
+        payload = json.loads(self.rfile.read(length) or b'{}', object_pairs_hook=unique)
         require(isinstance(payload, dict), 'Expected a JSON object.')
         action = match[1]
+        if action == 'design':
+            return self.reply(200,design(payload,bridge.tenant))
+        if action == 'prove':
+            from prove import prove
+            require(not payload, 'The lab only accepts built-in fixtures.')
+            require(self.server.lab_lock.acquire(blocking=False), 'Lab check already in progress.')
+            try:
+                return self.reply(200,prove())
+            except OSError:
+                return self.reply(503,{'error':'Local fixtures unavailable. Retry the check.'})
+            finally:
+                self.server.lab_lock.release()
         if action in ('pull','sync'):
             require(routes, 'Start with --api-lab or register local endpoints using --connectors.')
             if action == 'pull':
@@ -109,6 +125,7 @@ def serve(bridge, port=0, routes=None):
     http = ThreadingHTTPServer(('127.0.0.1', port), Console)
     http.bridge = bridge
     http.routes = routes
+    http.lab_lock = Lock()
     http.token = secrets.token_urlsafe(32)
     return http
 

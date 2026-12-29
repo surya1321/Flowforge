@@ -262,10 +262,10 @@ class Routes:
                      fingerprint=digest(json.dumps(identity,sort_keys=True).encode()))
         return src, dst, route
 
-    def pull(self, bridge, source, target, period):
+    def pull(self, bridge, source, target, period, *, replace_open=True):
         src, _, route = self.resolve(bridge, source, target, period)
         text = fetch_source(src,period,bridge.aliases)
-        return bridge.ingest(text,route=route)
+        return bridge.ingest(text,route=route,replace_open=replace_open)
 
     def sync(self, bridge, rid, version):
         with bridge.tx() as c:

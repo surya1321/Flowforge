@@ -1,0 +1,221 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "PayrollImport",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:18082"
+    }
+  ],
+  "security": [
+    {
+      "access": []
+    }
+  ],
+  "paths": {
+    "/payrun/v2/input": {
+      "post": {
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "batch": {
+                    "type": "string"
+                  },
+                  "period": {
+                    "type": "string"
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Line"
+                    }
+                  }
+                },
+                "required": [
+                  "batch",
+                  "period",
+                  "lines"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reference": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/v1/accepted/{batch}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "batch": {
+                      "type": "string"
+                    },
+                    "period": {
+                      "type": "string"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ReceiptLine"
+                      }
+                    }
+                  },
+                  "required": [
+                    "batch",
+                    "period",
+                    "lines"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No batch under that reference"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Line": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string"
+          },
+          "StaffID": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "earning": {
+            "type": "string"
+          },
+          "Dept": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "hours": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry",
+          "StaffID",
+          "date",
+          "earning",
+          "Dept",
+          "site",
+          "hours"
+        ],
+        "additionalProperties": false
+      },
+      "ReceiptLine": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string"
+          },
+          "StaffID": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "earning": {
+            "type": "string"
+          },
+          "Dept": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          },
+          "hours": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry",
+          "StaffID",
+          "date",
+          "earning",
+          "Dept",
+          "site",
+          "hours",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "access": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key"
+      }
+    }
+  },
+  "x-flowforge-account": "EntityA"
+}

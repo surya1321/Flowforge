@@ -36,3 +36,12 @@ File import alone did not demonstrate interoperability between systems with diff
 | Incomplete pagination or inexact conversions silently alter hours. | Reject repeated cursors, inconsistent counts, partial pages and unsupported fractional hundredths. |
 
 These are local contract tests. No external identity, credential scope, vendor endpoint or commercial performance has been established.
+
+## Specification-driven setup and unattended lab · 29 December 2026
+
+Keep OpenAPI analysis offline. Generate a reviewed registry for existing adapters instead of executing code supplied by a specification. Use structural validation, exact matches and documented synonyms. Leave unresolved fields to the operator. Changes invalidate review. Download never starts a transfer.
+
+- A root receipt path could silently default to the write base. Reject the empty base. A regression now requires this to fail.
+- An earlier fixture runner ignored arbitrary CLI arguments, which could make the built-in results look like evidence about operator files. It now rejects all inputs and reports only the stage of a failure.
+- The independent fixture checks bind expected rows and endpoints before test approval. Deliberately changed workers, crosswalks and sign-offs stop the run. This approval path has no access to arbitrary routes or uploaded files.
+- The weekly job separates initial import from release. It cannot replace an open draft, decide approval or redirect a stored route. It checks the original receiver first when retrying. A local pause file blocks the next job.

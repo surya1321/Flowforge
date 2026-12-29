@@ -22,6 +22,7 @@
     <nav aria-label="Workspace">
       <button id="work" aria-pressed="true">Payroll runs</button>
       <button id="maps" aria-pressed="false">Mappings</button>
+      <button id="builder" aria-pressed="false">Connector builder</button>
     </nav>
     <span class="tenant"><span class="dot"></span><b id="tenant">Local</b><span>Sandbox</span></span>
   </div>
@@ -32,12 +33,73 @@
   <span role="status" id="notice"></span>
   <div class="topbar">
     <div><div class="eyebrow">Integrations &nbsp; / &nbsp; Time &amp; attendance</div><h1 id="title">Time to payroll</h1></div>
-    <div class="actions">
+    <div class="actions" id="payrollActions">
       <button id="refresh" title="Refresh workspace" aria-label="Refresh workspace" data-icon="refresh"></button>
       <button id="sample" data-icon="down">Sample CSV</button>
       <button id="import" class="primary" data-icon="up">Import CSV</button>
       <input hidden id="upload" type="file" accept=".csv,text/csv" aria-label="Timesheet CSV">
     </div>
+  </div>
+  <div id="studio" hidden>
+    <div class="studioTop">
+      <section class="panel contracts" aria-labelledby="contractTitle">
+        <div class="studioHeading">
+          <h2 id="contractTitle">Import API specifications</h2>
+          <button id="builderExample">Load example</button>
+        </div>
+        <p>Choose two OpenAPI 3 JSON files to suggest field mappings. Use synthetic data only and remove secrets first.</p>
+        <div class="filePair">
+          <label>
+            <span class="eyebrow">Source · Time</span>
+            <b id="sourceFile">Select source JSON</b>
+            <input id="specSource" type="file" accept=".json,application/json" aria-label="Source OpenAPI specification">
+          </label>
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M3 12h18m-7-7 7 7-7 7"/>
+          </svg>
+          <label>
+            <span class="eyebrow">Destination · Payroll</span>
+            <b id="targetFile">Select destination JSON</b>
+            <input id="specTarget" type="file" accept=".json,application/json" aria-label="Destination OpenAPI specification">
+          </label>
+        </div>
+        <div class="studioHeading">
+          <button id="design" class="primary" disabled>Analyze files</button>
+          <small id="designStatus" role="status">Local analysis only · No endpoint calls</small>
+        </div>
+      </section>
+      <section class="panel labProof" aria-labelledby="labTitle">
+        <div class="studioHeading">
+          <h2 id="labTitle">Unattended lab</h2>
+          <span class="tag">Synthetic only</span>
+        </div>
+        <p>Test four built-in API pairs in isolation. This check uses its own sample data and leaves your uploads and payroll runs untouched.</p>
+        <div class="studioHeading">
+          <button id="prove">Run lab checks</button>
+          <b id="proofSummary" role="status"></b>
+        </div>
+        <ul id="proofCases" hidden></ul>
+      </section>
+    </div>
+    <section id="specReview" aria-labelledby="reviewTitle" hidden>
+      <div class="studioHeading">
+        <h2 id="reviewTitle">Review field mappings</h2>
+        <button id="recheck" hidden>Validate changes</button>
+      </div>
+      <p>Check each field against the API specification, including units and approval flags. Changing a selection requires another validation.</p>
+      <ul id="designIssues" role="alert" hidden></ul>
+      <div class="fieldPair">
+        <section class="panel" id="source-fields" aria-label="Time API field mappings"></section>
+        <section class="panel" id="target-fields" aria-label="Payroll API field mappings"></section>
+      </div>
+      <div class="panel studioHeading registry">
+        <div>
+          <label><input type="checkbox" id="reviewed" disabled> I reviewed both endpoints and every mapping.</label>
+          <p>Downloading saves a local JSON configuration. It does not enable a connection or approve payroll.</p>
+        </div>
+        <button class="primary" id="downloadRegistry" data-icon="down" disabled>Download registry</button>
+      </div>
+    </section>
   </div>
   <p id="apiHint" hidden>To try local API connections, launch the console with <code>python server.py --api-lab --port 0</code>.</p>
   <form id="apiRoute" class="panel" aria-labelledby="routeTitle" hidden>

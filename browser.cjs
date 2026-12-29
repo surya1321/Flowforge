@@ -52,6 +52,78 @@ async function exercise(browser, width, mode='demo') {
       await field(id).setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(text)})
     }
     await page.goto(url.href)
+    if (mode==='builder') {
+      const example=name=>path.join(__dirname,'examples',name)
+      const source = await fs.readFile(example('source.openapi.json'),'utf8')
+      const expected = JSON.parse(await fs.readFile(example('connectors.json'),'utf8'))
+      const worker=field('source-fields').locator('select[name=worker]')
+      async function chooseSource(text) {
+        await field('specSource').setInputFiles({
+          name:'contract.json',mimeType:'application/json',buffer:Buffer.from(text)
+        })
+      }
+      async function checkWidth() {
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),
+          width+'px connector builder overflow')
+      }
+      await field('welcome').waitFor()
+      await field('builder').click()
+      await field('studio').waitFor()
+      assert.ok(await field('design').isDisabled())
+      await field('builderExample').click()
+      await field('specReview').waitFor()
+      assert.equal(await worker.inputValue(),'ClockNumber')
+      assert.match(await field('source-fields').innerText(),/ClockExport/)
+      assert.match(await field('target-fields').innerText(),/PayrollImport/)
+      assert.match(await field('target-fields').innerText(),/\/reports\/v1\/accepted/)
+      assert.ok(await field('downloadRegistry').isDisabled())
+      await checkWidth()
+      await field('reviewed').check()
+      assert.deepEqual(JSON.parse(await download('downloadRegistry')),expected)
+      await field('specTarget').setInputFiles(example('target.openapi.json'))
+      assert.ok(await field('specReview').isHidden())
+      assert.ok(await field('reviewed').isDisabled())
+      assert.ok(await field('downloadRegistry').isDisabled())
+      await chooseSource('{')
+      await field('design').click()
+      await field('error').waitFor()
+      assert.ok(await field('downloadRegistry').isDisabled())
+      await field('specSource').setInputFiles(example('source.openapi.json'))
+      await field('design').click()
+      await field('specReview').waitFor()
+      await field('reviewed').check()
+      assert.deepEqual(JSON.parse(await download('downloadRegistry')),expected)
+      await worker.selectOption('')
+      assert.ok(await field('reviewed').isDisabled())
+      assert.ok(!await field('reviewed').isChecked())
+      assert.ok(await field('downloadRegistry').isDisabled())
+      await chooseSource(source.replaceAll('ClockNumber','ExternalRef9'))
+      await field('design').click()
+      await field('designIssues').waitFor()
+      assert.equal(await worker.inputValue(),'')
+      assert.ok(await field('reviewed').isDisabled())
+      await worker.selectOption('ExternalRef9')
+      await field('recheck').click()
+      await field('recheck').waitFor({state:'hidden'})
+      await field('reviewed').check()
+      expected.sources.ClockExport.fields.worker='ExternalRef9'
+      assert.deepEqual(JSON.parse(await download('downloadRegistry')),expected)
+      const proof=page.waitForRequest(r=>r.url().endsWith('/api/prove'))
+      await field('prove').click()
+      assert.deepEqual((await proof).postDataJSON(),{})
+      await field('proofSummary').filter({hasText:'4 of 4 passed'}).waitFor({timeout:20000})
+      assert.equal(await field('proofCases').locator('li').count(),4)
+      assert.equal(await worker.inputValue(),'ExternalRef9')
+      await checkWidth()
+      await field('work').click()
+      await field('welcome').waitFor()
+      await field('refresh').click()
+      await field('builder').click()
+      assert.equal(await field('runs').locator('option').count(),0)
+      assert.deepEqual(problems,[])
+      console.log('PASS '+width+'px · builder, import, corrections, review, export and isolated checks')
+      return
+    }
     if (mode==='api') {
       await field('apiRoute').waitFor()
       assert.match(await field('apiMode').innerText(),/Synthetic/)
@@ -202,6 +274,7 @@ async function main() {
       await exercise(browser,width)
       await exercise(browser,width,'profile')
       await exercise(browser,width,'api')
+      await exercise(browser,width,'builder')
     }
   } finally { await browser.close() }
 }

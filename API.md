@@ -23,6 +23,8 @@ For example, ShiftGrid reports SG002 as 390 minutes for badge W006. The source a
 
 ## Configure different systems
 
+The [connector builder](BUILDER.md) can derive this configuration from supported OpenAPI JSON documents. It also includes a separate unattended fixture check and a repeatable job that waits for human approval on configured routes.
+
 [examples/connectors.json](examples/connectors.json) shows a third layout. Supply two trusted local test services implementing those contracts before launching with `python server.py --connectors examples/connectors.json --port 0`. The automated example `python -m unittest -v test_endpoint_config` starts its own temporary services and sets disposable credentials. It exercises different endpoint prefixes, renamed fields, a separate receipt path and an initially pending response.
 
 A registry has a tenant matching the selected workspace, a dictionary of sources and a dictionary of targets. Every source can feed every destination in the registry. Only register pairs that may interoperate. Use separate workspaces for unrelated payroll populations.

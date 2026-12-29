@@ -255,7 +255,7 @@ class Bridge:
             record(draft, reason)
             self.save(c, draft)
 
-    def ingest(self, text, *, demo=False, route=None):
+    def ingest(self, text, *, demo=False, route=None, replace_open=True):
         rows, hours = read_source(text, self.aliases)
         canonical = sorted([r[k] for k in SOURCE] for r in rows)
         fingerprint = digest(json.dumps(canonical).encode())
@@ -271,6 +271,11 @@ class Bridge:
             if demo:
                 require(self.demo and not c.execute('SELECT 1 FROM runs WHERE tenant=?',(self.tenant,)).fetchone(),
                         'Use an empty demo workspace for the guided example.')
+            if not replace_open:
+                for data, in c.execute('SELECT data FROM runs WHERE tenant=?',(self.tenant,)):
+                    existing = json.loads(data)
+                    require(existing.get('superseded') or abs((iso(period)-iso(existing['period'])).days)>=7,
+                            'Another run covers this week. Review it in the console.')
             self.retire(c, period)
             rid = c.execute('INSERT INTO runs(tenant,fingerprint) VALUES (?,?)',(self.tenant,fingerprint)).lastrowid
             run = dict(id=rid, period=period, hours=hours, rows=rows, version=0, events=[], created=now(),
