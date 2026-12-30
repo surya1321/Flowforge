@@ -1,4 +1,5 @@
 """Vendor-neutral time-to-earnings bridge. All quantities are decimal hours."""
+from copy import copy
 import csv
 import hashlib
 import io
@@ -117,7 +118,14 @@ def read_source(text, aliases):
     return rows, f'{total:.2f}'
 
 
+def reset_review(run):
+    # A prior handoff cannot authorize an edited, retired or restored file.
+    if 'review' in run:
+        run.update(review='draft', review_reason=None)
+
+
 def transform(run, mapping):
+    reset_review(run)
     if 'payee_check' in run:
         run['payee_check'] = {'status':'pending', 'issues':[]}
     for row in run['rows']:
@@ -166,6 +174,10 @@ def check_receipt(artifact, receipt):
 
 
 def review_status(run):
+    if run.get('review') == 'submitted':
+        return 'awaiting review'
+    if run.get('review') == 'returned':
+        return 'returned'
     if run['state'] in ('ready','approved','delivered'):
         status = run.get('payee_check',{}).get('status')
         if status in ('pending','recheck','held'):
@@ -177,13 +189,12 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-def record(run, text):
-    run['events'].append({'time': now(), 'text': text})
-    run['version'] += 1
+REVIEWER_ACTIONS = frozenset(('return_review','approve','confirm_payees'))
+RETURN_REASONS = ('hours','mapping','payees','signoff')
 
 
 class Bridge:
-    def __init__(self, db, tenant='Orchard', mapping=None, aliases=None, *, payees=None):
+    def __init__(self, db, tenant='Orchard', mapping=None, aliases=None, *, payees=None, dual_review=False):
         self.db, self.tenant = Path(db), tenant
         require(identifier(tenant), 'Invalid workspace ID.')
         self.demo = mapping is None
@@ -198,6 +209,8 @@ class Bridge:
         require(isinstance(aliases, dict) and set(aliases) <= set(SOURCE)
                 and all(identifier(v) for v in aliases.values()), 'Invalid column map.')
         require(len({aliases.get(k,k) for k in SOURCE}) == len(SOURCE), 'Ambiguous source headings.')
+        require(not dual_review or payees, 'Separate review requires practice mode or a trusted payee register.')
+        self.role = 'preparer' if dual_review else None
         self.register_path = Path(payees).resolve() if payees else None
         if self.register_path:
             from payees import load_register
@@ -214,12 +227,54 @@ class Bridge:
             settings = [mapping, aliases, self.demo]
             if self.register_path:
                 settings.append(self.register_id)
+            if dual_review:
+                settings.append({'dual_review':True})
             config = json.dumps(settings, sort_keys=True)
             c.execute('INSERT OR IGNORE INTO tenants VALUES (?,?,?)', (tenant, json.dumps(mapping), config))
             require(c.execute('SELECT config FROM tenants WHERE name=?',(tenant,)).fetchone()[0] == config,
                     'Workspace configuration has changed. Restore original profile.')
         self.aliases = aliases
         self.initial_mapping = json.dumps(mapping)
+
+    def reviewer(self):
+        # Each request uses a distinct role-bound view. Never mutate the role
+        # on a bridge shared by the threaded HTTP server.
+        require(self.role == 'preparer', 'Start the workspace in separate review mode.')
+        other = copy(self)
+        other.role = 'reviewer'
+        return other
+
+    def permits(self, action):
+        if self.role is None:
+            return action not in ('submit_review','return_review')
+        if self.role == 'reviewer':
+            return action in REVIEWER_ACTIONS or action in ('audit','receipt')
+        return self.role == 'preparer' and action not in REVIEWER_ACTIONS
+
+    def record(self, run, text):
+        if self.role:
+            text = self.role.title() + ' · ' + text
+        run['events'].append({'time': now(), 'text': text})
+        run['version'] += 1
+
+    def handoff(self, run, action, body):
+        if action == 'submit_review':
+            require(run['review'] in ('draft','returned'), 'This review has already been submitted.')
+            status = run['payee_check']['status']
+            require((run['state']=='ready' and status=='matched') or
+                    (run['state'] in ('approved','delivered') and status=='recheck'),
+                    'Resolve time and payee checks before submitting.')
+            self.trusted_payees()
+            run.update(review='submitted', review_reason=None)
+            self.record(run, 'Submitted for independent review')
+        else:
+            require(run['review']=='submitted', 'Wait for the preparer to submit this version.')
+            reason = body.get('reason')
+            require(reason in RETURN_REASONS, 'Select a valid return reason.')
+            run.update(review='returned', review_reason=reason)
+            if reason == 'payees':
+                run['payee_check'] = dict(status='pending', issues=[])
+            self.record(run, 'Returned to preparer · ' + reason)
 
     @contextmanager
     def tx(self):
@@ -255,7 +310,7 @@ class Bridge:
             demo = sample().split('\r\n',1)[1]
             maps = {key:json.loads(value) for key,value in c.execute(
                 'SELECT route,mapping FROM api_mappings WHERE tenant=?',(self.tenant,))}
-            return dict(tenant=self.tenant, demo=self.demo, mapping=self.mapping(c), routeMappings=maps,
+            return dict(tenant=self.tenant, role=self.role, demo=self.demo, mapping=self.mapping(c), routeMappings=maps,
                         selected=selected, runs=runs,
                         sample=render([[self.aliases.get(k,k) for k in SOURCE]]) + demo)
 
@@ -276,15 +331,23 @@ class Bridge:
             if days >= (7 if overlap else 1):
                 continue
             reason = 'Overlaps an approved week' if overlap else 'Replaced by another import'
+            reset_review(draft)
             draft.update(state='blocked', superseded=True, reason=reason, valid=0)
             for row in draft['rows']:
                 row['errors'].append(reason)
-            record(draft, reason)
+            self.record(draft, reason)
             self.save(c, draft)
 
-    def ingest(self, text, *, demo=False, route=None, replace_open=True):
+    def ingest(self, text, *, demo=False, route=None, replace_open=True, signoff=None):
+        require(self.permits('import'), 'Only a preparer can import.')
         rows, hours = read_source(text, self.aliases)
         canonical = sorted([r[k] for k in SOURCE] for r in rows)
+        if self.role and route:
+            require(signoff, 'Missing independent sign-off evidence.')
+        if signoff is not None:
+            require(route and isinstance(signoff,str) and re.fullmatch('[0-9a-f]{64}',signoff),
+                    'Invalid sign-off evidence.')
+            canonical = [canonical,signoff]
         fingerprint = digest(json.dumps(canonical).encode())
         with self.tx() as c:
             prior = c.execute('SELECT id FROM runs WHERE tenant=? AND fingerprint=?',(self.tenant,fingerprint)).fetchone()
@@ -307,6 +370,8 @@ class Bridge:
             rid = c.execute('INSERT INTO runs(tenant,fingerprint) VALUES (?,?)',(self.tenant,fingerprint)).lastrowid
             run = dict(id=rid, period=period, hours=hours, rows=rows, version=0, events=[], created=now(),
                        batch=self.tenant+'-'+period+'-'+fingerprint[:12], digest=None)
+            if self.role:
+                run['review'] = 'draft'
             if self.register_path:
                 run['payee_check'] = {}
             transform(run, self.mapping(c,route))
@@ -314,12 +379,16 @@ class Bridge:
             if route:
                 run.update(route=route, attempts=0)
                 channel = f"API {route['source']} → {route['target']} · "
-            record(run, channel + f"Imported {len(rows)} entries · {hours} hours · {run['valid']} valid")
+            if signoff:
+                run['signoff'] = signoff
+                channel += 'Final source sign-off verified · ' + signoff[:12] + ' · '
+            self.record(run, channel + f"Imported {len(rows)} entries · {hours} hours · {run['valid']} valid")
             c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'source',text))
             self.save(c,run)
             return rid
 
     def change(self, rid, version, action, **body):
+        require(self.permits(action), 'Action unavailable for this role.')
         with self.tx() as c:
             run = self.load(c,rid)
             require(type(version) is int and version == run['version'], 'Stale review. Refresh before continuing.')
@@ -334,10 +403,21 @@ class Bridge:
                 self.retire(c,run['period'])
                 run.update(superseded=False, reason=None)
                 transform(run,self.mapping(c,run.get('route')))
-                record(run,'Draft restored and revalidated with current mappings')
+                self.record(run,'Draft restored and revalidated with current mappings')
                 self.save(c,run)
                 return rid
             require(not run.get('superseded'), 'This batch was replaced. Review the latest import.')
+            if action in ('submit_review','return_review'):
+                self.handoff(run,action,body)
+                self.save(c,run)
+                return rid
+            if self.role and action in ('approve','confirm_payees'):
+                require(run['review']=='submitted','Wait for the preparer to submit this version.')
+                run['review'] = 'approved'
+            if self.role and action in ('deliver','api_attempt','sftp','ack','reconcile'):
+                require(run['review']=='approved', 'This file needs independent approval.')
+            if action in ('begin_payees','verify_payees'):
+                reset_review(run)
             if action in ('begin_payees', 'verify_payees', 'confirm_payees'):
                 from payees import inspect_manifest
                 locked = run['state'] in ('approved','delivered')
@@ -348,14 +428,14 @@ class Bridge:
                 # uploading or validation fails, the previous match stays invalid.
                 if action == 'begin_payees':
                     run['payee_check'] = dict(status='pending',issues=[])
-                    record(run,'Payee review reopened · release paused until rechecked')
+                    self.record(run,'Payee review reopened · release paused until rechecked')
                     self.save(c,run)
                     return rid
                 if action == 'confirm_payees':
                     require(locked and run['payee_check']['status']=='recheck','Recheck the corrected file first.')
                     self.trusted_payees()
                     run['payee_check']['status'] = 'matched'
-                    record(run,'Operator reconfirmed payee references for the original locked file')
+                    self.record(run,'Operator reconfirmed payee references for the original locked file')
                     self.save(c,run)
                     return rid
                 require(not locked or run['payee_check']['status']!='matched',
@@ -365,7 +445,7 @@ class Bridge:
                 run['payee_check'] = dict(status=status, issues=issues[:20], count=len(issues))
                 message = (f'Payee check held · {len(issues)} problem record(s) · ' + ' / '.join(issues[:3])
                            if issues else 'Payee references matched the trusted register · human approval required')
-                record(run, message)
+                self.record(run, message)
                 self.save(c,run)
                 return rid
             stage = {'map':'blocked','approve':'ready','deliver':'approved','ack':'delivered',
@@ -408,7 +488,7 @@ class Bridge:
                     if (other['state'] in ('blocked','ready') and not other.get('superseded')
                             and any(r[field]==key for r in other['rows'])):
                         transform(other,mapping)
-                        record(other, f'Corrected {field} {key} from {old} to {value}' if old else
+                        self.record(other, f'Corrected {field} {key} from {old} to {value}' if old else
                                f'Mapped {field} {key} to {value}')
                         self.save(c,other)
                 return rid
@@ -426,7 +506,7 @@ class Bridge:
                 artifact = export(run)
                 run.update(state='approved',digest=digest(artifact.encode()))
                 c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'export',artifact))
-                record(run,'Approved and locked payroll file · '+run['digest'][:12])
+                self.record(run,'Approved and locked payroll file · '+run['digest'][:12])
             else:
                 # Incoming receipts and holds must be recorded even when the local
                 # register goes offline after a write. Always check the export digest.
@@ -434,13 +514,13 @@ class Bridge:
                 if action == 'deliver':
                     c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'outbox',artifact))
                     run.update(state='delivered',channel='api' if run.get('route') else 'local')
-                    record(run,'Staged in local outbox · awaiting receipt')
+                    self.record(run,'Staged in local outbox · awaiting receipt')
                 elif action == 'api_attempt':
                     run['attempts'] += 1
-                    record(run, f"API attempt {run['attempts']} · check {run['route']['target']} for receipt")
+                    self.record(run, f"API attempt {run['attempts']} · check {run['route']['target']} for receipt")
                 elif action == 'api_hold':
                     run['api_confirmed'] = body['confirmed']
-                    record(run, 'API held · '+body['reason'])
+                    self.record(run, 'API held · '+body['reason'])
                 elif action == 'sftp':
                     destination = body.get('destination')
                     require(isinstance(destination, str) and re.fullmatch('[0-9a-f]{64}', destination),
@@ -449,10 +529,10 @@ class Bridge:
                     require(run['channel'] == 'local' or run.get('destination') == destination,
                             'SFTP destination changed. Restore the original endpoint before retrying.')
                     run.update(channel='sftp', destination=destination)
-                    record(run, 'SFTP attempt · pinned endpoint ' + destination[:12])
+                    self.record(run, 'SFTP attempt · pinned endpoint ' + destination[:12])
                 elif action == 'sftp_hold':
                     require(run['channel'] == 'sftp', 'SFTP is not assigned.')
-                    record(run, 'SFTP export verified · awaiting receipt' if body.get('pending')
+                    self.record(run, 'SFTP export verified · awaiting receipt' if body.get('pending')
                            else 'SFTP result unconfirmed · inspect the transfer before retrying')
                 else:
                     if action == 'api_receipt':
@@ -470,14 +550,14 @@ class Bridge:
                         check_receipt(artifact, receipt)
                     except Invalid as exc:
                         # Keep the rejected attempt visible without trusting its contents.
-                        record(run,'Receipt held · '+str(exc))
+                        self.record(run,'Receipt held · '+str(exc))
                         self.save(c,run)
                         c.commit()
                         raise
                     c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'receipt',receipt))
                     run.update(state='reconciled')
                     label = {'ack':'Simulated','sftp_receipt':'SFTP','api_receipt':'API','reconcile':'Manual'}
-                    record(run,label[action]+' receipt matched every entry · '+run['hours']+' hours')
+                    self.record(run,label[action]+' receipt matched every entry · '+run['hours']+' hours')
             self.save(c,run)
             return rid
 
@@ -485,6 +565,8 @@ class Bridge:
         row = c.execute('SELECT data FROM files WHERE run=? AND kind=?',(run['id'],kind)).fetchone()
         require(row,'File unavailable.')
         if kind in ('export','outbox'):
+            if release and self.role:
+                require(run.get('review')=='approved', 'This file needs independent approval.')
             if release and self.register_path:
                 self.trusted_payees()
                 require(run.get('payee_check',{}).get('status') == 'matched', 'Payee check required.')
@@ -492,6 +574,7 @@ class Bridge:
         return row[0]
 
     def download(self,rid,kind):
+        require(self.permits(kind), 'Download unavailable for this role.')
         with self.tx() as c:
             run = self.load(c,rid)
             if kind == 'audit':

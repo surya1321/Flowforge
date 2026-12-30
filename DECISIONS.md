@@ -62,3 +62,16 @@ Keep payment references separate from earnings data. The trusted register is pin
 | A stopped worker could interrupt review | Keep the database and register outside the worker. Rotate the access link, restart with bounded delays and test that a held draft stays held. |
 
 All examples are local and synthetic. This is a single-operator control demonstration. A separate operator identity, provider-specific sign-off verification, money calculations and real bank validation remain outside the verified scope. See [payment checks](PAYMENT_CHECKS.md) and [operations](OPERATIONS.md).
+
+## Separate submission, approval and source sign-off · 30 December 2026
+
+The original console let one operator prepare and approve. Add an opt-in [two-role exercise](REVIEW.md). Store the decision against the current version, pin the mode on restart and check permissions in the server. Keep a source's final approval separate from the local review. A successful import alone cannot authorize a later API write.
+
+| Finding | Decision and regression |
+| --- | --- |
+| A synthetic report listed East for SG003 while the time feed listed West. All seven HTTP review tests stopped at import. | Correct the report. Keep the conflicting location as a negative case that creates no batch. Recheck coverage, period, revision and final status before a new API write. |
+| A prior screen can stay open during an edit or competing decision. | Reject stale versions. Test an edited payee file, a cross-week mapping change, simultaneous decisions and a restored draft. |
+| A correction after staging could be mistaken for clearance to send. | Require a new match, handoff and reviewer confirmation before the first send. Preserve the locked earnings file. |
+| A phone screen needed two directions of scrolling to inspect entries. | Use compact entry cards and test viewport and row widths with touch input. |
+
+The local launcher can see both credentials. Role labels in the audit do not establish personal identity. The practice service and default console still use one operator. Provider access, identity assurance and real bank verification remain open.

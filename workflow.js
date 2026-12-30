@@ -86,12 +86,14 @@ const showWorkflow = (() => {
     const check=current?.payee_check
     const hold=check?.status==='held'
     const needsCheck=check && check.status!=='matched'
-    const review=hold ? 'Payment hold · Check references'
+    const review=current?.review==='submitted' ? 'Awaiting review'
+      : current?.review==='returned' ? 'Returned to preparer'
+      : hold ? 'Payment hold · Check references'
       : needsCheck || (!current && workspace.practice) ? 'Verify payees before release'
       : approved ? 'Approved and locked'
       : 'Review and lock the batch'
     step('flowReview','review','Human approval',review)
-    $('flowReview').classList.toggle('paymentHold',hold)
+    $('flowReview').classList.toggle('paymentHold',hold || current?.review==='returned')
     step('flowVerify','verify','Reconcile',verified?'Matched · '+current.hours+' h':'Match every receipt line')
     $('flowImport').disabled=!lookup('sources') || !lookup('targets') || !$('flowWeek').value
     $('flowImport').textContent=current?'Open run '+current.id:'Import for review'

@@ -28,7 +28,7 @@ def cycle(bridge, routes, source, target, period, *, release=False):
         with bridge.tx() as conn:
             run = bridge.load(conn,rid)
     rid = run['id']
-    if review_status(run) in ('payment hold','payee review'):
+    if review_status(run) in ('payment hold','payee review','awaiting review','returned'):
         release = False
     if release and run['state']=='approved':
         bridge.change(rid,run['version'],'deliver')
@@ -39,7 +39,8 @@ def cycle(bridge, routes, source, target, period, *, release=False):
         with bridge.tx() as conn:
             run = bridge.load(conn,rid)
     check = run.get('payee_check',{}).get('status','off')
-    return dict(payee_check=check,run=rid,period=period,source=source,target=target,state=review_status(run),payee_issues=run.get('payee_check',{}).get('count',0),
+    return dict(payee_check=check,run=rid,period=period,source=source,target=target,
+                state=review_status(run),payee_issues=run.get('payee_check',{}).get('count',0),
                 entries=len(run['rows']),hours=run['hours'],exceptions=len(run['rows'])-run['valid'])
 
 
@@ -48,6 +49,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--practice',action='store_true')
     parser.add_argument('--payees',type=Path)
+    parser.add_argument('--dual-review',action='store_true',help='Use the dual workspace as preparer only')
     mode.add_argument('--api-lab',action='store_true')
     mode.add_argument('--connectors',type=Path)
     parser.add_argument('--tenant',default='Orchard')

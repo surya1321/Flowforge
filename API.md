@@ -63,3 +63,22 @@ Responses must be JSON within 2 MB. The local client uses a four-second socket t
 Run `python -m unittest -v test_api_lab test_routes test_endpoint_config` or the [full suite](README.md). Tests include the four pairings, independent destination field checks, changed mappings, authorization, restart after a lost response, cursor truncation, employee swaps, endpoint changes and pending receipts. The browser suite exercises every pair on desktop and mobile.
 
 All connections use loopback HTTP with synthetic fixtures. These tests cannot prove access to a vendor sandbox or a production account. Live integration would require vendor-specific authorization and TLS, authoritative source approval, receiver identity validation, independent controls, provider retry rules, operational support and a signed-off data contract. There is no external posting or automatic approval.
+
+## Final sign-off
+
+In [separate review mode](REVIEW.md) each API source must provide a second read for the final sign-off report. The practice and lab sources supply it automatically. In a custom registry set the source property `"signoff_path": "/v1/signoffs"` or use the equivalent local test path. This option also enables the check in single-operator mode. The path must be distinct from the time and token paths. The adapter uses the same loopback server and credentials as the time read. Changing the report path changes the route identity.
+
+For a fictional one-entry week, `GET /v1/signoffs?period=2027-01-10` returns HTTP 200 and this JSON.
+
+```json
+{
+  "start": "2027-01-04",
+  "end": "2027-01-10",
+  "revision": "r1",
+  "entries": [
+    {"entry": "SG001", "worker": "W005", "department": "Fresh", "location": "West", "status": "final"}
+  ]
+}
+```
+
+The seven-day period and each source assignment must match exactly. Every entry must occur once with final status. The adapter stores a digest including the revision and ignores row order. A missing or changed report, a preparatory lock, a revocation or a new revision blocks a new write. If the receiver already accepted the file, retry checks its receipt. This is a local test contract. Confirm fields, authorization, revision behavior and finality with the actual source before designing a provider adapter.

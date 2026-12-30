@@ -71,6 +71,25 @@ def shifts(payload):
     return dict(results=entries, weekEnding=end.isoformat(), count=len(entries))
 
 
+def signoff_report(adapter, query):
+    # An independent synthetic register. Do not derive these decisions from
+    # the approval flags in the time response.
+    params = parse_qs(query, strict_parsing=True, max_num_fields=1)
+    check(set(params)=={'period'})
+    end = iso(params['period'][0])
+    check(end.toordinal() >= 7)
+    if adapter == 'time':
+        assignments = [('TD001','W001','Cold','East'), ('TD002','W002','Dispatch','West'),
+                       ('TD003','W003','Fresh','East'), ('TD004','W004','Cold','West')]
+    else:
+        assignments = [('SG001','W005','Fresh','West'), ('SG002','W006','Cold','East'),
+                       ('SG003','W007','Dispatch','West'), ('SG004','W008','Dispatch','East')]
+    return dict(start=date.fromordinal(end.toordinal()-6).isoformat(), end=end.isoformat(),
+                revision='r1', entries=[
+                    dict(entry=key, worker=worker, department=department, location=site, status='final')
+                    for key,worker,department,site in assignments])
+
+
 def validate_batch(payload, ledger):
     if ledger:
         key, period, items = 'reference', 'weekEnding', 'earnings'
@@ -173,6 +192,8 @@ class Handler(BaseHTTPRequestHandler):
             return 401, {}
         path, _, query = self.path.partition('?')
         base, adapter = server.base, server.adapter
+        if adapter in ('time','shifts') and self.command=='GET' and path=='/v1/signoffs':
+            return 200, signoff_report(adapter,query)
         if adapter == 'time' and self.command == 'GET' and path == base:
             return 200, times(query)
         check(not query)

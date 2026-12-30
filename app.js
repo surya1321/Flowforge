@@ -83,6 +83,10 @@ function showTable() {
     const day = node('td',r.day)
     day.append(node('small','Line '+r.line))
     row.append(entry,worker,day,code,node('td',r.hours),status)
+    if (workspace.role) {
+      const titles=['Entry','Worker','Work date','Earning','Hours','Status']
+      Array.from(row.cells).forEach((cell,i)=>{ cell.dataset.title=titles[i] })
+    }
     $('rows').append(row)
   }
   if (!$('rows').childElementCount) {
@@ -121,7 +125,7 @@ function describeEndpoint(select, details, list) {
 
 function showConnectors() {
   const connectors=workspace.connectors
-  const showMaps=view!=='work'
+  const showMaps=view!=='work' || workspace.role==='reviewer'
   $('apiHint').hidden = showMaps || !!connectors
   $('apiRoute').hidden = showMaps || !connectors
   $('import').classList.toggle('primary', !connectors || showMaps)
@@ -232,11 +236,94 @@ function showRun() {
     li.append(node('time',isNaN(stamp) ? e.time : stamp.toLocaleString()))
     return li
   }))
+  $('sourceCheck').hidden=!run.signoff
   showPayees()
+  if (workspace.role) showReview()
   showTable()
 }
 
+// A role comes only from the authenticated server snapshot. The two links
+// never appear together here. API authorization remains server-side.
+function showAccess() {
+  const reviewer=workspace.role==='reviewer'
+  $('access').hidden=!workspace.role
+  $('builder').hidden=$('workflow').hidden=$('import').hidden=reviewer
+  if (!workspace.role) return
+  $('access').dataset.role=workspace.role
+  $('accessRole').textContent=reviewer?'Reviewer':'Preparer'
+  $('accessGuide').textContent=reviewer
+    ? 'Refresh to see submissions. Check the details, then approve or return each batch.'
+    : 'Submit the checked batch to a reviewer. Refresh to see their decision before release.'
+  if (!$('refresh').querySelector('span')) $('refresh').append(node('span','Refresh'))
+  const pending=workspace.runs.filter(r=>!r.superseded && r.review===(reviewer?'submitted':'returned'))
+  const jump=$('openReview')
+  jump.hidden=!pending.length
+  jump.textContent=reviewer?'Awaiting review · '+pending.length:'Returned · '+pending.length
+  jump.onclick=()=>{
+    if (busy || !pending.length) return
+    const current=pending.findIndex(r=>r.id===run?.id)
+    view='work'
+    render(pending[(current+1)%pending.length].id)
+    $('step').focus()
+  }
+}
+
+function showReview() {
+  const reviewer=workspace.role==='reviewer'
+  const submitted=run.review==='submitted' && !run.superseded
+  const returned=run.review==='returned' && !run.superseded
+  const payees=run.payee_check?.status
+  const recheck=payees==='recheck'
+  const ready=run.state==='ready' && (!payees || payees==='matched')
+  const decision=submitted && reviewer
+  const canSubmit=!run.superseded && !reviewer && !submitted && (ready || recheck)
+  $('submitReview').hidden=!canSubmit
+  $('approve').hidden=!(decision && ready)
+  $('confirmPayees').hidden=!(decision && recheck)
+  $('returnReview').hidden=!decision
+  $('returnReason').value=''
+  if (reviewer) {
+    for (const id of ['edit','mapping','restore','deliver','sync','match','ack','export',
+                      'pausePayees','payeeActions']) $(id).hidden=true
+  }
+  $('reviewReason').hidden=!returned
+  if (run.superseded) return
+  let title, hint
+  if (returned) {
+    const option=Array.from($('returnReason').options).find(o=>o.value===run.review_reason)
+    $('reviewReason').textContent=option?.textContent || 'Check the review notes in Activity.'
+    title=reviewer?'Returned to preparer':'Changes requested'
+    hint=reviewer?'Wait for the preparer to check the issue and resubmit.'
+      :'Resolve the issue and verify the batch before submitting for review again.'
+  } else if (submitted) {
+    title=reviewer?(recheck?'Review the correction':'Check this batch'):'Awaiting review'
+    hint=reviewer?'Verify hours, mappings and payment references against independent records. Return any discrepancies.'
+      :'A reviewer must check this version. Changing the batch will require a fresh submission.'
+  } else if (ready || recheck) {
+    title=reviewer?'Awaiting submission':recheck?'Submit the correction':'Ready for review'
+    hint=reviewer?'The preparer must submit this version before you can decide.'
+      :recheck?'The original references match again. A reviewer must reconfirm them before release.'
+      :'Check the hours and mappings, then submit this version for independent approval.'
+  } else if (reviewer && run.state!=='reconciled') {
+    const locked=['approved','delivered'].includes(run.state) && (!payees || payees==='matched')
+    title=locked?'Approval recorded':'Awaiting preparation'
+    hint=locked?'The preparer manages delivery. Refresh to check for a receipt.'
+      :'The preparer must resolve open checks before submitting for review.'
+  }
+  if (submitted || returned) {
+    $('state').textContent=run.review_status
+    $('state').dataset.value=returned?'blocked':'submitted'
+  }
+  if (title) {
+    $('step').replaceChildren(node('h2',title),node('p',hint))
+    if (run.digest) $('step').append(node('small','SHA-256 · '+run.digest))
+  }
+}
+
 function render(id) {
+  const reviewer=workspace.role==='reviewer'
+  if (reviewer && view!=='maps') view='work'
+  showAccess()
   $('tenant').textContent = workspace.tenant
   for (const id of ['work','maps','builder','workflow']) $(id).setAttribute('aria-pressed',view===id)
   $('title').textContent = {work:'Time to payroll',maps:'Mappings',builder:'Connector builder',workflow:'Workflow designer'}[view]
@@ -246,14 +333,19 @@ function render(id) {
   $('payrollActions').hidden = view==='builder' || view==='workflow'
   $('crosswalk').hidden = view!=='maps'
   const prev = run?.id
-  run = workspace.runs.find(r=>r.id===id) || workspace.runs[0]
+  run = workspace.runs.find(r=>r.id===id) ||
+    (reviewer && workspace.runs.find(r=>r.review==='submitted' && !r.superseded)) || workspace.runs[0]
   showConnectors()
-  $('welcome').hidden = view!=='work' || !!run || !!workspace.connectors
+  $('welcome').hidden = view!=='work' || !!run || (!reviewer && !!workspace.connectors)
   $('session').hidden = view!=='work' || !run
   const demo = $('demo')
-  demo.hidden = view!=='work' || !!run || !workspace.demo || !!workspace.connectors
-  $('sample').hidden = !workspace.demo
-  if (!workspace.demo) {
+  demo.hidden = reviewer || view!=='work' || !!run || !workspace.demo || !!workspace.connectors
+  $('sample').hidden = reviewer || !workspace.demo
+  if (reviewer) {
+    $('welcome').querySelector('h2').textContent='No batches yet'
+    $('welcome').querySelector('.tag').textContent='Review queue'
+    $('welcome').querySelector('p').textContent='When the preparer has submitted a batch, refresh to review its entries and payment checks.'
+  } else if (!workspace.demo) {
     $('welcome').querySelector('h2').textContent='Review your first time file.'
     $('welcome').querySelector('.tag').textContent='Custom profile'
     $('welcome').querySelector('p').textContent='Import a synthetic time CSV with the headings defined in your profile. Review the mappings before approving any export.'
@@ -262,7 +354,7 @@ function render(id) {
   else document.querySelector('footer').append(demo)
   demo.classList.toggle('primary', !run)
   $('runs').replaceChildren(...workspace.runs.map(r=>new Option(
-    'Run '+r.id+' · Week ending '+r.period+' · '+(r.superseded?'replaced':r.route && r.review_status==='delivered'?'staged':r.review_status), r.id
+    'Run '+r.id+(workspace.role?' · To ':' · Week ending ')+r.period+' · '+(r.superseded?'replaced':r.route && r.review_status==='delivered'?'staged':r.review_status), r.id
   )))
   if (run) {
     $('runs').value = run.id
@@ -336,7 +428,8 @@ async function request(op='',body={},download=false) {
     }
     const res=await fetch('/api'+(op?'/'+op:''), options)
     if (res.status===401 || res.status===403) {
-      fail('Access expired. Open the private launch URL printed by the server.')
+      fail(res.status===403 ? 'This action is unavailable for your role. Refresh the workspace.'
+        : 'Access expired. Open the private launch URL printed by the server.')
       return
     }
     if (res.ok && download) {
@@ -347,11 +440,11 @@ async function request(op='',body={},download=false) {
     const data=await res.json()
     if (!res.ok) {
       // Failed receipts also add an audit event and advance the run version.
-      if (['sync','begin_payees','confirm_payees','verify_payees','practice_fix','practice_error'].includes(op) || (op==='reconcile' && res.status===400)) {
+      if (['approve','submit_review','return_review','sync','begin_payees','confirm_payees','verify_payees','practice_fix','practice_error'].includes(op) || (op==='reconcile' && res.status===400)) {
         const latest=await fetch('/api',{headers:{Authorization:headers.Authorization}})
         if (latest.ok) {
           workspace=await latest.json()
-          render(run.id)
+          render(run?.id)
         }
       }
       fail(data.error || 'Unable to process request.')
@@ -364,6 +457,7 @@ async function request(op='',body={},download=false) {
       $('filter').value='all'
     }
     render(workspace.selected ?? run?.id)
+    if (workspace.role && ['submit_review','return_review','confirm_payees','approve'].includes(op)) $('step').focus()
     if (['pull','plan'].includes(op) && run && window.matchMedia('(max-width: 840px)').matches) {
       $('session').scrollIntoView({block:'start'})
     }
@@ -376,6 +470,11 @@ async function request(op='',body={},download=false) {
   }
 }
 
+$('submitReview').onclick=()=>request('submit_review')
+$('returnReview').onsubmit=e=>{
+  e.preventDefault()
+  request('return_review',{reason:$('returnReason').value})
+}
 $('apiRoute').onsubmit=e=>{
   e.preventDefault()
   request('pull',{source:$('apiSource').value,target:$('apiTarget').value,period:$('apiPeriod').value})

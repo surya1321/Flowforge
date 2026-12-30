@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import re
+from datetime import timedelta
 from decimal import Decimal
 from time import sleep
 from urllib.parse import urlencode
@@ -42,8 +43,7 @@ def endpoint_shape(spec, group, fields):
     if spec.get('auth') == 'oauth2':
         fields = (*fields, 'client_id', 'token_path')
     optional = {'fields'}
-    if group == 'targets':
-        optional.add('receipt_path')
+    optional.add('receipt_path' if group == 'targets' else 'signoff_path')
     shape(spec, set(fields) | (set(spec) & optional))
 
 
@@ -54,6 +54,11 @@ def validate_translation(spec):
             and all(identifier(value) for value in names.values())
             and len({names.get(k,k) for k in fields}) == len(fields),
             'Unknown or ambiguous API field mapping.')
+    if 'signoff_path' in spec:
+        path = spec['signoff_path']
+        require(isinstance(path,str) and len(path) <= 160
+                and re.fullmatch(r'(/[A-Za-z0-9_-]+)+',path)
+                and path not in (spec['path'],spec.get('token_path')), 'Invalid sign-off path.')
     if 'receipt_path' in spec:
         path = spec['receipt_path']
         require(isinstance(path,str) and len(path) <= 160
@@ -189,6 +194,29 @@ def fetch_source(endpoint, period, aliases):
     return render([[aliases.get(k,k) for k in SOURCE], *reader(endpoint,period)])
 
 
+def verify_signoff(endpoint, period, rows):
+    # One report covers exactly the reviewed assignments. The provider owns
+    # the revision and states. Never treat a preparatory lock as final.
+    status, report = request(endpoint,'GET',endpoint['signoff_path']+'?'+urlencode({'period':period}))
+    expect(status,(200,))
+    shape(report,('start','end','revision','entries'))
+    entries = report['entries']
+    require(report['end']==period and report['start']==(iso(period)-timedelta(days=6)).isoformat()
+            and identifier(report['revision']), 'Sign-off period or revision is invalid.')
+    require(isinstance(entries,list) and len(entries)==len(rows), 'Incomplete sign-off coverage.')
+    keys = ('entry','worker','department','location')
+    expected = {r['entry']: [r[k] for k in keys] for r in rows}
+    require(len(expected)==len(rows), 'Duplicate time IDs cannot establish sign-off.')
+    for entry in entries:
+        shape(entry, (*keys,'status'))
+        fields = strings(entry,keys)
+        require(entry['status']=='final', 'Source sign-off is not final. Check for pending or revoked entries.')
+        require(expected.pop(fields[0],None)==fields, 'Sign-off does not match the reviewed worker or assignment.')
+    # The order of report rows has no business meaning.
+    report['entries'] = sorted(entries,key=lambda e:e['entry'])
+    return digest(json.dumps(report,sort_keys=True).encode())
+
+
 def payload(endpoint, artifact):
     rows = parse(artifact,TARGET)
     batch, period = rows[0]['batch'], rows[0]['period']
@@ -289,6 +317,10 @@ class Routes:
         src = self.endpoints['sources'].get(source)
         dst = self.endpoints['targets'].get(target)
         require(src and dst, 'API connection is not configured.')
+        if bridge.role:
+            if self.lab:
+                src = dict(src,signoff_path='/v1/signoffs')
+            require(src.get('signoff_path'), 'Separate review requires a source sign-off endpoint.')
         # Ephemeral lab listeners are backed by a persistent receiver identity.
         # Other configurations pin the actual port, account and endpoint path.
         exclude = {'token', 'port'} if self.lab else {'token'}
@@ -300,7 +332,11 @@ class Routes:
     def pull(self, bridge, source, target, period, *, replace_open=True):
         src, _, route = self.resolve(bridge, source, target, period)
         text = fetch_source(src,period,bridge.aliases)
-        return bridge.ingest(text,route=route,replace_open=replace_open)
+        signoff = None
+        if src.get('signoff_path'):
+            rows, _ = read_source(text,bridge.aliases)
+            signoff = verify_signoff(src,period,rows)
+        return bridge.ingest(text,route=route,replace_open=replace_open,signoff=signoff)
 
     def sync(self, bridge, rid, version):
         with bridge.tx() as c:
@@ -324,6 +360,9 @@ class Routes:
                     return sorted([r[field] for field in SOURCE] for r in rows)
                 require(canonical(fresh) == canonical(run['rows']),
                         'Source time or sign-off changed after review. Delivery held.')
+                if src.get('signoff_path'):
+                    require(verify_signoff(src,run['period'],fresh)==run.get('signoff'),
+                            'Source sign-off revision changed after review. Delivery held.')
                 # A register may have changed while waiting for the source or receipt.
                 if bridge.register_path:
                     artifact = bridge.download(rid,'outbox')

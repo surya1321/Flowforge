@@ -10,6 +10,7 @@ Run `python server.py --practice --port 0` on Linux with Python 3.12 and open th
 
 | Guide | What to try |
 | --- | --- |
+| [Separate review](REVIEW.md) | Try the preparer and reviewer links with `python server.py --practice --dual-review --port 0` |
 | [Payment details](PAYMENT_CHECKS.md) | Stop incorrect references, replace the client file and verify a correction |
 | [Workflow designer](WORKFLOWS.md) | Save a route and reopen a held batch on desktop or mobile |
 | [Mapping suggestions](MAPPING.md) | Try the local classifier and review uncertain fields |
@@ -78,7 +79,7 @@ The Python tests check HTTP access, per-workspace data separation, input limits,
 
 - `onboard.py` reads two local files. `payroll.py` applies deterministic rules and stores configuration, source, exports, receipts, period locks and event records in SQLite. A write transaction and a reviewed version protect each transition. [Decisions and failure cases](DECISIONS.md) document the controls.
 - `server.py` binds one tenant to 127.0.0.1, checks Host, Origin when present, and a random bearer token. `app.js` renders the operator console. `transport.py` uses the OpenSSH client only with a trusted loopback fixture. No third-party page scripts, external model calls or telemetry.
-- This is a single-operator demonstration, with no separate approver identity, tamper-proof audit, encryption at rest, data retention automation or authoritative source verification. Keep it off public interfaces. Treat the local database, terminal output, tokens and downloads as private. The browser loads the workspace history in memory. Keep sessions small.
+- The default console has one operator. Optional separate review enforces two roles locally. The launcher sees both links. Independent identity verification, tamper-proof audit, encryption at rest, retention automation and authoritative vendor verification remain open. Keep it off public interfaces. Treat the local database, terminal output, tokens and downloads as private. The browser loads the workspace history in memory. Keep sessions small.
 - Production requires an agreed file or API contract, independently verified totals, permission and credential controls, current source sign-off, destination idempotency, cutoff and correction policies, recovery drills, performance tests, monitoring and an authorized sandbox. A matched test receipt does not establish that payroll ran.
 
 The archived issue-routing example in `legacy/` is separate from this application.

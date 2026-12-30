@@ -1,4 +1,4 @@
-"""Local, single-operator payroll review and isolated file exchange."""
+"""Local payroll preparation, review and isolated file exchange."""
 import argparse
 from contextlib import ExitStack
 import json
@@ -70,21 +70,28 @@ class Console(BaseHTTPRequestHandler):
             return self.reply(200, Path(__file__).with_name(name).read_bytes(), mime)
         if get and self.path == '/favicon.ico':
             return self.reply(204, b'')
-        if not secrets.compare_digest(self.headers.get('Authorization','').encode(),
-                                      ('Bearer '+self.server.token).encode()):
+        headers = self.headers.get_all('Authorization',[])
+        bridge = next((session for token,session in self.server.sessions.items()
+                       if len(headers)==1 and secrets.compare_digest(
+                           headers[0].encode(),('Bearer '+token).encode())),None)
+        if bridge is None:
             return self.reply(401, {'error': 'Open the current private URL from your terminal.'})
         if get and self.path == '/api':
             return self.reply(200, snapshot())
         download = re.fullmatch(r'/api/(\d+)/(export|audit|receipt)', self.path)
         if get and download:
             rid, kind = download.groups()
+            if not bridge.permits(kind):
+                return self.reply(403, {'error':'Download unavailable for this role.'})
             extension = 'md' if kind == 'audit' else 'csv'
             return self.reply(200, bridge.download(int(rid),kind).encode(),
                               'text/plain' if kind == 'audit' else 'text/csv',
                               f'run-{rid}-{kind}.{extension}')
-        match = re.fullmatch('/api/(demo|import|map|correct|approve|deliver|ack|reconcile|restore|pull|plan|sync|design|prove|begin_payees|confirm_payees|verify_payees|practice_error|practice_fix)', self.path)
+        match = re.fullmatch('/api/(submit_review|return_review|demo|import|map|correct|approve|deliver|ack|reconcile|restore|pull|plan|sync|design|prove|begin_payees|confirm_payees|verify_payees|practice_error|practice_fix)', self.path)
         if get or not match:
             return self.reply(404, {'error': 'Unknown request.'})
+        if not bridge.permits(match[1]):
+            return self.reply(403, {'error':'Action unavailable for this role.'})
         length = int(self.headers.get('Content-Length', '0'))
         # JSON wraps two escaped specifications. Bound each decoded document separately.
         limit = {'design':2_100_000, 'verify_payees':3_000_100}.get(match[1],1_500_000)
@@ -92,6 +99,12 @@ class Console(BaseHTTPRequestHandler):
         payload = json.loads(self.rfile.read(length) or b'{}', object_pairs_hook=unique)
         require(isinstance(payload, dict), 'Expected a JSON object.')
         action = match[1]
+        if bridge.role:
+            require(not {'role','actor','review','reviewer','review_reason'} & payload.keys(),
+                    'Use only the fields for this action.')
+            if action in ('approve','submit_review','return_review','deliver','ack'):
+                fields = {'id','version','reason'} if action=='return_review' else {'id','version'}
+                require(set(payload)==fields, 'Unexpected review fields.')
         if action == 'design':
             return self.reply(200,design(payload,bridge.tenant))
         if action == 'prove':
@@ -131,7 +144,7 @@ class Console(BaseHTTPRequestHandler):
                 rid = bridge.ingest(payload.get('csv'))
         else:
             rid = bridge.change(payload.get('id'), payload.get('version'), action,
-                                **{k:payload[k] for k in ('csv','group','source','target','current','currentVersion','previous') if k in payload})
+                                **{k:payload[k] for k in ('csv','reason','group','source','target','current','currentVersion','previous') if k in payload})
         return self.reply(200, snapshot(rid))
 
     def dispatch(self):
@@ -154,6 +167,9 @@ def serve(bridge, port=0, routes=None, *, practice=False):
     http.routes = routes
     http.lab_lock = Lock()
     http.token = secrets.token_urlsafe(32)
+    http.sessions = {http.token:bridge}
+    if bridge.role:
+        http.sessions[secrets.token_urlsafe(32)] = bridge.reviewer()
     return http
 
 
@@ -193,6 +209,7 @@ def main():
     parser.add_argument('--profile', type=Path, help='Frozen JSON crosswalk and source aliases')
     parser.add_argument('--send', type=int, help='Staged run ID for local SFTP')
     parser.add_argument('--config', type=Path, help='Private loopback SFTP JSON settings')
+    parser.add_argument('--dual-review',action='store_true',help='Separate local preparer and reviewer sessions')
     parser.add_argument('--payees',type=Path,help='Trusted synthetic payee register for a new workspace')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--practice',action='store_true',help='Local OAuth examples with mandatory payee checks')
@@ -220,7 +237,9 @@ def main():
             elif args.connectors:
                 routes = Routes.from_file(args.connectors, bridge.tenant)
             http = stack.enter_context(serve(bridge, args.port, routes, practice=args.practice))
-            print(f'http://127.0.0.1:{http.server_port}/#{http.token}', flush=True)
+            for token, session in http.sessions.items():
+                label = session.role+' ' if session.role else ''
+                print(f'{label}http://127.0.0.1:{http.server_port}/#{token}',flush=True)
             http.serve_forever()
     except Pending as exc:
         print(str(exc))

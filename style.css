@@ -227,3 +227,31 @@ footer{margin:20px 0;color:var(--slate);font-size:13px}
 #payees p,#payeeIssues {font-size:13px;margin:6px 0}
 #payeeIssues {padding-left:18px;max-height:180px;overflow:auto}
 #payees button {width:100%;margin-top:7px}
+
+#access{display:flex;align-items:center;gap:14px;margin:0 0 20px;padding:14px 18px;color:var(--blue);background:#eef3ff;border-color:#d0dcfb}
+#access[data-role=reviewer]{color:var(--mint);background:#edf9f6;border-color:#bfded6}
+#access svg{flex:none}
+#access h2{font-size:15px;letter-spacing:0}
+#access p{font-size:13px;color:#384e6a}
+#openReview{margin-left:auto;flex:none;color:inherit;border-color:currentColor}
+#reviewReason{padding:10px 12px;background:#fff2da;color:#834100;font-weight:600;border-radius:8px}
+#returnReview{border-top:1px solid var(--line);margin-top:16px}
+#returnToPreparer{color:#913d0b;border-color:#e9bc98}
+#returnToPreparer:hover{background:#fff5eb}
+#access[data-role=reviewer]~#session #confirmPayees{background:var(--blue);color:white;border-color:var(--blue)}
+#sourceCheck{margin:12px 0 0;color:var(--mint);font-weight:600}
+#sourceCheck::before{content:"✓";padding-right:6px}
+@media(max-width:660px){
+ #access{display:grid;grid-template-columns:24px 1fr;align-items:start;gap:10px;padding:13px 14px}
+ #access svg{width:24px;height:24px}
+ #openReview{grid-column:2;margin-left:0;justify-self:start}
+}
+@media(max-width:660px){
+ #access:not([hidden])~#session #runs{font-size:13px}
+ #access:not([hidden])~#session .records thead{position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+ #access:not([hidden])~#session .records :is(table,tbody){display:block}
+ #access:not([hidden])~#session .records tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:16px;border-top:1px solid var(--line)}
+ #access:not([hidden])~#session .records td{padding:0;white-space:normal;overflow-wrap:anywhere;border:none}
+ #access:not([hidden])~#session .records td[data-title]::before{content:attr(data-title);display:block;color:var(--slate);font-weight:600;font-size:11px;margin-bottom:3px}
+ #access:not([hidden])~#session .records td[colspan]{grid-column:1/-1}
+}

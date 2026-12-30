@@ -44,6 +44,17 @@
       <input hidden id="upload" type="file" accept=".csv,text/csv" aria-label="Timesheet CSV">
     </div>
   </div>
+  <section id="access" class="panel" aria-labelledby="accessRole" hidden>
+    <svg aria-hidden="true" width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 2 3.5 5v6c0 5 3.5 9 8.5 11 5-2 8.5-6 8.5-11V5L12 2Z"/>
+      <path d="m8.5 12 2.5 2.5 4.5-5"/>
+    </svg>
+    <div>
+      <h2 id="accessRole"></h2>
+      <p id="accessGuide"></p>
+    </div>
+    <button id="openReview" hidden></button>
+  </section>
   <div id="designer" hidden>
     <p id="flowUnavailable" class="panel" hidden>Workflows need registered local APIs. Start the console with <code>--api-lab</code> to try four sample routes, or use <code>--connectors</code> with your reviewed registry.</p>
     <div id="flowEditor" hidden>
@@ -217,7 +228,9 @@
       </section>
       <aside>
         <section class="panel review">
-          <div id="step"></div>
+          <div id="step" tabindex="-1"></div>
+          <small id="sourceCheck" hidden>Final source sign-off checked at import</small>
+          <p id="reviewReason" hidden></p>
           <form id="mapping" hidden>
             <label for="source">Unmapped value</label>
             <select id="source"></select>
@@ -253,7 +266,19 @@
               <input id="payeeFile" type="file" accept=".csv,text/csv" hidden aria-label="Client reference file">
             </div>
           </section>
+          <button id="submitReview" class="primary" hidden>Submit for review</button>
           <button id="approve" class="primary" hidden>Approve payroll file</button>
+          <form id="returnReview" hidden>
+            <label for="returnReason">Reason for return</label>
+            <select id="returnReason" required>
+              <option value="">Select a reason</option>
+              <option value="hours">Check hours</option>
+              <option value="mapping">Check mappings</option>
+              <option value="payees">Check payee details</option>
+              <option value="signoff">Check source sign-off</option>
+            </select>
+            <button id="returnToPreparer" type="submit">Return to preparer</button>
+          </form>
           <button id="deliver" class="primary" hidden>Stage in local outbox</button>
           <button id="sync" class="primary" hidden>Send and verify</button>
           <button id="ack" class="primary" hidden>Simulate acceptance</button>
