@@ -1,0 +1,19 @@
+[Unit]
+Description=FlowForge private training console
+ConditionPathExists=!%h/FlowForge/runtime/PAUSE
+StartLimitIntervalSec=300
+StartLimitBurst=2
+
+[Service]
+Type=simple
+WorkingDirectory=%h/FlowForge
+ExecStart=/usr/bin/env python3 practice_service.py
+Restart=on-failure
+RestartSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=default.target

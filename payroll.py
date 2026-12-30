@@ -73,6 +73,7 @@ def parse(text, fields, *, limit=1000000):
 
 
 def iso(value):
+    require(isinstance(value,str), 'Use a date in YYYY-MM-DD format.')
     try:
         result = date.fromisoformat(value)
     except ValueError:
@@ -117,6 +118,8 @@ def read_source(text, aliases):
 
 
 def transform(run, mapping):
+    if 'payee_check' in run:
+        run['payee_check'] = {'status':'pending', 'issues':[]}
     for row in run['rows']:
         row['mapped'] = {}
         row['errors'] = row['source_errors'].copy()
@@ -162,6 +165,14 @@ def check_receipt(artifact, receipt):
         raise Invalid(f'Receipt mismatch. Missing {len(missing)} entries starting with {missing[0]}.')
 
 
+def review_status(run):
+    if run['state'] in ('ready','approved','delivered'):
+        status = run.get('payee_check',{}).get('status')
+        if status in ('pending','recheck','held'):
+            return 'payment hold' if status == 'held' else 'payee review'
+    return run['state']
+
+
 def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
@@ -172,7 +183,7 @@ def record(run, text):
 
 
 class Bridge:
-    def __init__(self, db, tenant='Orchard', mapping=None, aliases=None):
+    def __init__(self, db, tenant='Orchard', mapping=None, aliases=None, *, payees=None):
         self.db, self.tenant = Path(db), tenant
         require(identifier(tenant), 'Invalid workspace ID.')
         self.demo = mapping is None
@@ -187,6 +198,10 @@ class Bridge:
         require(isinstance(aliases, dict) and set(aliases) <= set(SOURCE)
                 and all(identifier(v) for v in aliases.values()), 'Invalid column map.')
         require(len({aliases.get(k,k) for k in SOURCE}) == len(SOURCE), 'Ambiguous source headings.')
+        self.register_path = Path(payees).resolve() if payees else None
+        if self.register_path:
+            from payees import load_register
+            _, self.register_id = load_register(self.register_path, tenant)
         self.db.parent.mkdir(parents=True, exist_ok=True)
         with self.tx() as c:
             c.execute('CREATE TABLE IF NOT EXISTS tenants(name TEXT PRIMARY KEY, mapping TEXT, config TEXT)')
@@ -195,7 +210,11 @@ class Bridge:
             c.execute('CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY, tenant TEXT, fingerprint TEXT, data TEXT, UNIQUE(tenant,fingerprint))')
             c.execute('CREATE TABLE IF NOT EXISTS locks(tenant TEXT, period TEXT, run INTEGER, PRIMARY KEY(tenant,period))')
             c.execute('CREATE TABLE IF NOT EXISTS files(run INTEGER, kind TEXT, data TEXT, PRIMARY KEY(run,kind))')
-            config = json.dumps([mapping, aliases, self.demo], sort_keys=True)
+            # Keep unguarded workspaces compatible. Once enabled, the register is mandatory.
+            settings = [mapping, aliases, self.demo]
+            if self.register_path:
+                settings.append(self.register_id)
+            config = json.dumps(settings, sort_keys=True)
             c.execute('INSERT OR IGNORE INTO tenants VALUES (?,?,?)', (tenant, json.dumps(mapping), config))
             require(c.execute('SELECT config FROM tenants WHERE name=?',(tenant,)).fetchone()[0] == config,
                     'Workspace configuration has changed. Restore original profile.')
@@ -207,6 +226,12 @@ class Bridge:
         with closing(sqlite3.connect(self.db, timeout=10)) as c, c:
             c.execute('BEGIN IMMEDIATE')
             yield c
+
+    def trusted_payees(self):
+        from payees import load_register
+        rows, register_id = load_register(self.register_path, self.tenant)
+        require(self.register_id == register_id, 'Trusted payee register changed. Stop and investigate.')
+        return rows
 
     def mapping(self, c, route=None):
         if route:
@@ -225,6 +250,8 @@ class Bridge:
     def view(self, selected=None):
         with self.tx() as c:
             runs = [json.loads(r[0]) for r in c.execute('SELECT data FROM runs WHERE tenant=? ORDER BY id DESC',(self.tenant,))]
+            for run in runs:
+                run['review_status'] = review_status(run)
             demo = sample().split('\r\n',1)[1]
             maps = {key:json.loads(value) for key,value in c.execute(
                 'SELECT route,mapping FROM api_mappings WHERE tenant=?',(self.tenant,))}
@@ -280,6 +307,8 @@ class Bridge:
             rid = c.execute('INSERT INTO runs(tenant,fingerprint) VALUES (?,?)',(self.tenant,fingerprint)).lastrowid
             run = dict(id=rid, period=period, hours=hours, rows=rows, version=0, events=[], created=now(),
                        batch=self.tenant+'-'+period+'-'+fingerprint[:12], digest=None)
+            if self.register_path:
+                run['payee_check'] = {}
             transform(run, self.mapping(c,route))
             channel = ''
             if route:
@@ -309,6 +338,36 @@ class Bridge:
                 self.save(c,run)
                 return rid
             require(not run.get('superseded'), 'This batch was replaced. Review the latest import.')
+            if action in ('begin_payees', 'verify_payees', 'confirm_payees'):
+                from payees import inspect_manifest
+                locked = run['state'] in ('approved','delivered')
+                require(self.register_path and (run['state']=='ready' or locked)
+                        and not run.get('attempts') and run.get('channel') not in ('sftp','manual'),
+                        'Check a valid batch before its first transfer attempt.')
+                # Save a hold before the browser reads a replacement file. If reading,
+                # uploading or validation fails, the previous match stays invalid.
+                if action == 'begin_payees':
+                    run['payee_check'] = dict(status='pending',issues=[])
+                    record(run,'Payee review reopened · release paused until rechecked')
+                    self.save(c,run)
+                    return rid
+                if action == 'confirm_payees':
+                    require(locked and run['payee_check']['status']=='recheck','Recheck the corrected file first.')
+                    self.trusted_payees()
+                    run['payee_check']['status'] = 'matched'
+                    record(run,'Operator reconfirmed payee references for the original locked file')
+                    self.save(c,run)
+                    return rid
+                require(not locked or run['payee_check']['status']!='matched',
+                        'Pause release before replacing the client file.')
+                issues = inspect_manifest(body.get('csv'), run, self.tenant, self.trusted_payees())
+                status = 'held' if issues else ('recheck' if locked else 'matched')
+                run['payee_check'] = dict(status=status, issues=issues[:20], count=len(issues))
+                message = (f'Payee check held · {len(issues)} problem record(s) · ' + ' / '.join(issues[:3])
+                           if issues else 'Payee references matched the trusted register · human approval required')
+                record(run, message)
+                self.save(c,run)
+                return rid
             stage = {'map':'blocked','approve':'ready','deliver':'approved','ack':'delivered',
                      'reconcile':'delivered','sftp_receipt':'delivered','sftp':'delivered','sftp_hold':'delivered'}
             if run.get('route'):
@@ -353,6 +412,10 @@ class Bridge:
                                f'Mapped {field} {key} to {value}')
                         self.save(c,other)
                 return rid
+            if self.register_path and action in ('approve','deliver','api_attempt','sftp','ack','reconcile'):
+                self.trusted_payees()
+                require(run.get('payee_check',{}).get('status') == 'matched',
+                        'Verify the client payee references before approval or release.')
             if action == 'approve':
                 self.open_week(c,run['period'])
                 try:
@@ -365,7 +428,9 @@ class Bridge:
                 c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'export',artifact))
                 record(run,'Approved and locked payroll file · '+run['digest'][:12])
             else:
-                artifact = self.file(c,run,'export')
+                # Incoming receipts and holds must be recorded even when the local
+                # register goes offline after a write. Always check the export digest.
+                artifact = self.file(c,run,'export',release=False)
                 if action == 'deliver':
                     c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'outbox',artifact))
                     run.update(state='delivered',channel='api' if run.get('route') else 'local')
@@ -416,10 +481,13 @@ class Bridge:
             self.save(c,run)
             return rid
 
-    def file(self,c,run,kind):
+    def file(self,c,run,kind,*,release=True):
         row = c.execute('SELECT data FROM files WHERE run=? AND kind=?',(run['id'],kind)).fetchone()
         require(row,'File unavailable.')
         if kind in ('export','outbox'):
+            if release and self.register_path:
+                self.trusted_payees()
+                require(run.get('payee_check',{}).get('status') == 'matched', 'Payee check required.')
             require(digest(row[0].encode())==run['digest'],'Export integrity failed.')
         return row[0]
 
@@ -427,7 +495,12 @@ class Bridge:
         with self.tx() as c:
             run = self.load(c,rid)
             if kind == 'audit':
-                return '# '+run['batch']+'\n\n'+run['state']+' · '+run['hours']+' hours\n\n'+(
+                check = run.get('payee_check',{})
+                status = review_status(run)+' · '+run['hours']+' hours'
+                if check:
+                    status += (f"\n\nPayee checks {check['status']} · {check.get('count',0)} issue record(s)"
+                               f" · {len(run['rows'])-run['valid']} time exception(s)")
+                return '# '+run['batch']+'\n\n'+status+'\n\n'+(
                     run['digest'] or 'Draft')+'\n\n'+'\n'.join('- '+r['time']+' '+r['text'] for r in run['events'])+'\n'
             require(kind in ('export','receipt','outbox'),'Unknown file.')
             return self.file(c,run,kind)

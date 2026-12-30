@@ -12,6 +12,7 @@ async function exercise(browser, width, mode='demo') {
   const args = ['server.py', '--port', '0', '--db', path.join(tmp, 'demo.db')]
   const fixture = path.join(__dirname, 'examples', 'synthetic-time.csv')
   if (mode==='api') args.push('--api-lab')
+  if (mode==='practice') args.push('--practice')
   if (mode==='profile') {
     const profile = path.join(tmp, 'client.json')
     execFileSync('python', ['onboard.py',fixture,'examples/synthetic-crosswalk.csv','--output',profile],
@@ -52,6 +53,61 @@ async function exercise(browser, width, mode='demo') {
       await field(id).setInputFiles({name:'fixture.csv',mimeType:'text/csv',buffer:Buffer.from(text)})
     }
     await page.goto(url.href)
+    if (mode==='practice') {
+      await field('pull').waitFor()
+      await field('apiSource').selectOption('UKG_demo')
+      await field('apiTarget').selectOption(width>500?'ADP_demo':'Paycor_demo')
+      await field('apiPeriod').fill('2027-01-03')
+      assert.match(await field('sourceDetail').textContent(),/OAuth 2.0/)
+      await field('pull').click()
+      await stage('payee review')
+      assert.ok(await field('approve').isHidden())
+      await field('practiceError').click()
+      await stage('payment hold')
+      assert.match(await field('payeeIssues').textContent(),/account reference differs/)
+      await page.reload()
+      await stage('payment hold')
+      assert.ok(await field('approve').isHidden())
+      await field('practiceFix').click()
+      await stage('ready')
+      await upload('payeeFile','\0'.repeat(260000))
+      await stage('payment hold')
+      assert.ok(await field('approve').isHidden())
+      assert.match(await field('runs').innerText(),/payment hold/)
+      assert.match(await field('notice').innerText(),/payment hold/)
+      await field('practiceFix').click()
+      await stage('ready')
+      await upload('payeeFile','incorrect,columns')
+      await stage('payment hold')
+      assert.match(await field('payeeIssues').textContent(),/Invalid client file/)
+      const csv=['tenant,period,worker,employee,beneficiary,bank_ref,account_ref,currency',
+        ...[5,6,7,8].map(i=>'Orchard,2027-01-03,W00'+i+',E100'+i+',PAY-00'+i+',BANK-00'+i+',ACCT-00'+i+',USD')].join('\n')
+      await upload('payeeFile',csv)
+      await stage('ready')
+      await field('approve').click()
+      await stage('approved')
+      await field('deliver').click()
+      await stage('staged')
+      await field('pausePayees').click()
+      await stage('payee review')
+      assert.ok(await field('sync').isHidden())
+      assert.ok(await field('export').isHidden())
+      await field('practiceError').click()
+      await stage('payment hold')
+      await field('practiceFix').click()
+      await stage('payee review')
+      await field('confirmPayees').click()
+      await stage('staged')
+      await field('sync').click()
+      await stage('reconciled')
+      const audit=await download('audit')
+      assert.match(audit,/Payee check held/)
+      assert.match(audit,/Payee references matched/)
+      assert.doesNotMatch(audit,/ACCT-|BANK-/)
+      assert.deepEqual(problems,[])
+      console.log('PASS '+width+'px · payment hold, corrected CSV, reload, human approval, OAuth, reconciliation and audit')
+      return
+    }
     if (mode==='builder') {
       const example=name=>path.join(__dirname,'examples',name)
       const source = await fs.readFile(example('source.openapi.json'),'utf8')
@@ -275,6 +331,7 @@ async function main() {
       await exercise(browser,width,'profile')
       await exercise(browser,width,'api')
       await exercise(browser,width,'builder')
+      await exercise(browser,width,'practice')
     }
   } finally { await browser.close() }
 }

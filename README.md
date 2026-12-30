@@ -2,7 +2,19 @@
 
 A local console for engineers who move weekly approved time into payroll staging. Configure customer-specific identifiers, stop on missing mappings, review corrections, lock one export and check the receipt line by line. A change to an employee or earning code fails reconciliation even when totals still match.
 
-**Synthetic data only.** This is a working local prototype. It does not calculate pay, authorize time in the source system, submit payroll, or connect to a vendor. No model, API account, cloud service or production credential is needed.
+**Synthetic data only.** This is a working local prototype. It does not calculate pay, authorize time in the source system, submit payroll, or connect to a vendor. The optional field classifier runs locally. No external model, API account or cloud service is needed.
+
+## Start with the payment check
+
+Run `python server.py --practice --port 0` on Linux with Python 3.12 and open the private link. Choose **Workflows**, drag UKG_demo to the source and ADP_demo or Paycor_demo to the destination, choose a week and import. Select **Try wrong account** to see a payment hold. Select **Try corrected file** to review a correction. These free local examples use fictional contracts. No vendor account or bank is connected.
+
+| Guide | What to try |
+| --- | --- |
+| [Payment details](PAYMENT_CHECKS.md) | Stop incorrect references, replace the client file and verify a correction |
+| [Workflow designer](WORKFLOWS.md) | Save a route and reopen a held batch on desktop or mobile |
+| [Mapping suggestions](MAPPING.md) | Try the local classifier and review uncertain fields |
+| [Access tokens](AUTH.md) | Test expiry, renewal, throttling and recovery |
+| [Operations](OPERATIONS.md) | Run the supervised private console and review release blockers |
 
 ## Build a connector and check automation
 

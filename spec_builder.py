@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from connectors import FIELDS, METHODS, unique
+from mapping_model import annotate
 from payroll import Invalid, identifier, require
 from spec_samples import example_document  # re-exported for the unattended fixture suite
 
@@ -235,6 +236,7 @@ def suggest(adapter, props, flag, edits):
         expected_types.update(hundredths='integer',accepted='boolean')
     require(Counter(expected_types.values())==Counter(props.values()),'Incompatible field types.')
     result = []
+    ambiguous = set()
     for key in keys:
         kind = expected_types[key]
         choices = sorted(name for name,t in props.items() if t==kind
@@ -242,6 +244,8 @@ def suggest(adapter, props, flag, edits):
         require(choices,'The contract has incompatible field types.')
         known = {normalize(key),*ALIASES.get(key,())}
         matches = [name for name in choices if normalize(name) in known]
+        if len(matches)>1:
+            ambiguous.add(key)
         wire, basis = None,'Choose'
         if key in edits:
             wire = edits[key]
@@ -257,6 +261,7 @@ def suggest(adapter, props, flag, edits):
     for item in result:
         if counts[item['wire']] > 1:
             item['basis'] = 'Conflict'
+    annotate(result, ambiguous)
     return result
 
 
@@ -264,7 +269,8 @@ def design(payload,tenant='Orchard'):
     """Inspect two bounded JSON strings without network, writes, secrets or code generation."""
     try:
         require(identifier(tenant) and isinstance(payload,dict),'Invalid workspace or design request.')
-        example = payload.get('example') is True
+        model_demo = payload.get('example') == 'suggestions'
+        example = payload.get('example') is True or model_demo
         allowed = {'example'} if example else {'source','target'}
         require(set(payload)-{'overrides'} == allowed, 'Choose the example or two OpenAPI JSON files.')
         overrides = payload.get('overrides',{})
@@ -272,7 +278,17 @@ def design(payload,tenant='Orchard'):
         report = {'issues':[]}
         registry = {'tenant':tenant}
         for side in ('source','target'):
-            raw = read_file(EXAMPLES/f'{side}.openapi.json') if example else payload[side]
+            if model_demo:
+                # Deliberately unfamiliar property names for review practice.
+                if side == 'source':
+                    doc = example_document('time', 18081, title='PracticeTime', spec={
+                        'fields': {'worker':'EmployeeIdentifier', 'day':'WorkedDay'}})
+                else:
+                    doc = example_document('batch', 18082, title='PracticePayroll', spec={
+                        'fields': {'cost_center':'DepartmentNumber', 'site':'WorkSiteId'}})
+                raw = json.dumps(doc)
+            else:
+                raw = read_file(EXAMPLES/f'{side}.openapi.json') if example else payload[side]
             contract = Contract(raw)
             settings, props, flag = contract.inspect(side)
             adapter = settings['adapter']

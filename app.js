@@ -113,7 +113,7 @@ function describeEndpoint(select, details, list) {
   if (!endpoint) return
   const tail=endpoint.method==='PUT' && !endpoint.path.includes('{') ? '/{batch}' : ''
   details.append(node('b',endpoint.method),node('code',endpoint.path+tail),
-    node('span',endpoint.auth==='key'?'API key':'Bearer token'))
+    node('span',endpoint.auth==='key'?'API key':endpoint.auth==='oauth2'?'OAuth 2.0':'Bearer token'))
   if (endpoint.receipt) {
     details.append(node('small','Receipt · GET '+endpoint.receipt+'/{batch}'))
   }
@@ -127,10 +127,11 @@ function showConnectors() {
   $('import').classList.toggle('primary', !connectors || showMaps)
   if (!connectors || showMaps) return
   $('routeTitle').textContent=run?'Next API import':'Import from an API'
-  $('apiMode').textContent=connectors.lab?'Local API lab · Synthetic data':'Local APIs · Synthetic data'
+  $('apiMode').textContent=workspace.practice?'Practice · Local simulations only':connectors.lab?'Local API lab · Synthetic data':'Local APIs · Synthetic data'
   $('routeHelp').textContent=run
     ? 'These choices apply to the next import. Each run keeps its original route.'
     : 'Choose a route to load a week of time entries. Review and approve the batch before sending it.'
+  if (workspace.practice) $('routeHelp').textContent='These examples use fictional API formats and local OAuth tokens. No ADP, UKG or Paycor connection. No money moves.'
   for (const [select,details,list] of [
     [$('apiSource'),$('sourceDetail'),connectors.sources],
     [$('apiTarget'),$('targetDetail'),connectors.targets]
@@ -231,15 +232,18 @@ function showRun() {
     li.append(node('time',isNaN(stamp) ? e.time : stamp.toLocaleString()))
     return li
   }))
+  showPayees()
   showTable()
 }
 
 function render(id) {
   $('tenant').textContent = workspace.tenant
-  for (const id of ['work','maps','builder']) $(id).setAttribute('aria-pressed',view===id)
-  $('title').textContent = {work:'Time to payroll',maps:'Mappings',builder:'Connector builder'}[view]
+  for (const id of ['work','maps','builder','workflow']) $(id).setAttribute('aria-pressed',view===id)
+  $('title').textContent = {work:'Time to payroll',maps:'Mappings',builder:'Connector builder',workflow:'Workflow designer'}[view]
   $('studio').hidden = view!=='builder'
-  $('payrollActions').hidden = view==='builder'
+  $('designer').hidden = view!=='workflow'
+  if (view==='workflow') showWorkflow()
+  $('payrollActions').hidden = view==='builder' || view==='workflow'
   $('crosswalk').hidden = view!=='maps'
   const prev = run?.id
   run = workspace.runs.find(r=>r.id===id) || workspace.runs[0]
@@ -258,7 +262,7 @@ function render(id) {
   else document.querySelector('footer').append(demo)
   demo.classList.toggle('primary', !run)
   $('runs').replaceChildren(...workspace.runs.map(r=>new Option(
-    'Run '+r.id+' · Week ending '+r.period+' · '+(r.superseded?'replaced':r.route && r.state==='delivered'?'staged':r.state), r.id
+    'Run '+r.id+' · Week ending '+r.period+' · '+(r.superseded?'replaced':r.route && r.review_status==='delivered'?'staged':r.review_status), r.id
   )))
   if (run) {
     $('runs').value = run.id
@@ -327,7 +331,7 @@ async function request(op='',body={},download=false) {
     if (op && !download) {
       options.method='POST'
       headers['Content-Type']='application/json'
-      if (!['import','demo','pull'].includes(op)) Object.assign(body,{id:run.id,version:run.version})
+      if (!['import','demo','pull','plan'].includes(op)) Object.assign(body,{id:run.id,version:run.version})
       options.body=JSON.stringify(body)
     }
     const res=await fetch('/api'+(op?'/'+op:''), options)
@@ -343,7 +347,7 @@ async function request(op='',body={},download=false) {
     const data=await res.json()
     if (!res.ok) {
       // Failed receipts also add an audit event and advance the run version.
-      if (op==='sync' || (op==='reconcile' && res.status===400)) {
+      if (['sync','begin_payees','confirm_payees','verify_payees','practice_fix','practice_error'].includes(op) || (op==='reconcile' && res.status===400)) {
         const latest=await fetch('/api',{headers:{Authorization:headers.Authorization}})
         if (latest.ok) {
           workspace=await latest.json()
@@ -360,10 +364,11 @@ async function request(op='',body={},download=false) {
       $('filter').value='all'
     }
     render(workspace.selected ?? run?.id)
-    if (op==='pull' && run && window.matchMedia('(max-width: 840px)').matches) {
+    if (['pull','plan'].includes(op) && run && window.matchMedia('(max-width: 840px)').matches) {
       $('session').scrollIntoView({block:'start'})
     }
-    $('notice').textContent=run?'Run '+run.id+' '+run.state:'Ready'
+    $('notice').textContent=run?'Run '+run.id+' '+$('state').textContent:'Ready'
+    return true
   } catch {
     fail('Could not confirm the current state. Check the local server and refresh before retrying.')
   } finally {
@@ -463,6 +468,9 @@ function contractFields(side, endpoint) {
   if (side==='target') {
     header.append(node('small','Receipt · GET '+endpoint.receipt_path+'/{batch}'))
   }
+  if (endpoint.fields.some(field=>field.suggestion)) {
+    header.append(node('p','The local model compares field names with synthetic examples. Confirm each meaning before you use a suggestion.'))
+  }
   section.replaceChildren(header)
   for (const field of endpoint.fields) {
     const label = node('label',undefined,'fieldEntry')
@@ -483,6 +491,24 @@ function contractFields(side, endpoint) {
       $('error').hidden=true
     }
     section.append(label)
+    if (field.suggestion) {
+      const {name, example} = field.suggestion
+      const hint = node('div',undefined,'contractName')
+      hint.append(node('span','Local model · '+field.key,'eyebrow'),
+        node('p',name+' resembles the example '+example+'.'))
+      const use = node('button','Use '+name)
+      use.type = 'button'
+      use.style.whiteSpace = 'normal'
+      use.style.maxWidth = '100%'
+      use.onclick = ()=>{
+        select.value = name
+        select.dispatchEvent(new Event('change'))
+        select.focus()
+      }
+      select.addEventListener('change',()=>{hint.hidden = !!select.value})
+      hint.append(use)
+      section.append(hint)
+    }
   }
 }
 
@@ -516,12 +542,12 @@ async function analyze(kind) {
   } else {
     invalidateDesign(true)
     const overrides={source:{},target:{}}
-    if (kind==='example') {
+    if (kind==='example' || kind==='suggestions') {
       for (const side of sides) {
         fileInput(side).value=''
-        $(side+'File').textContent=side+'.openapi.json · Example'
+        $(side+'File').textContent=side+'.openapi.json · '+(kind==='suggestions'?'Practice':'Example')
       }
-      designInput={example:true,overrides}
+      designInput={example:kind==='suggestions'?'suggestions':true,overrides}
     } else {
       const files = sides.map(side=>fileInput(side).files[0])
       if (files.some(file=>!file || !file.size || file.size>500000)) {
@@ -589,6 +615,10 @@ async function studioAction(kind) {
 }
 
 $('builderExample').onclick=()=>studioAction('example')
+const practice = node('button','Try mapping suggestions')
+practice.type = 'button'
+practice.onclick = ()=>studioAction('suggestions')
+$('builderExample').after(practice)
 $('design').onclick=()=>studioAction('files')
 $('recheck').onclick=()=>studioAction('recheck')
 $('prove').onclick=()=>studioAction('prove')
@@ -599,10 +629,10 @@ $('downloadRegistry').onclick=()=>{
   }
 }
 
-$('work').onclick=$('maps').onclick=$('builder').onclick=e=>{
+$('work').onclick=$('maps').onclick=$('workflow').onclick=$('builder').onclick=e=>{
   if(!workspace) return
   view=e.currentTarget.id
   $('error').hidden=true
   render(run?.id)
 }
-request()
+window.addEventListener('DOMContentLoaded',()=>request(),{once:true})

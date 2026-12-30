@@ -4,8 +4,10 @@ import json
 import os
 import re
 from decimal import Decimal
+from time import sleep
 from urllib.parse import urlencode
 
+from oauth_client import ClientCredentials
 from payroll import (SOURCE, TARGET, Invalid, digest, identifier, iso, parse,
                      read_source, render, require)
 
@@ -37,6 +39,8 @@ def encode_item(endpoint, row):
 
 def endpoint_shape(spec, group, fields):
     require(isinstance(spec,dict), 'Expected a local API configuration.')
+    if spec.get('auth') == 'oauth2':
+        fields = (*fields, 'client_id', 'token_path')
     optional = {'fields'}
     if group == 'targets':
         optional.add('receipt_path')
@@ -73,11 +77,34 @@ def strings(row, fields):
 
 def request(endpoint, method, path, body=None, key=None):
     """Never follow redirects, proxy environment settings or links supplied by a provider."""
+    renewable = endpoint['auth'] == 'oauth2'
+    # The shift search POST is a documented read in this synthetic contract.
+    safe = method == 'GET' or (method == 'POST' and endpoint['adapter'] == 'shifts'
+                               and path == endpoint['path'] and key is None)
+    renewed = throttled = False
+    while True:
+        credential = endpoint['token']
+        token = credential.get() if renewable else credential
+        status, data, retry = _attempt(endpoint, method, path, body, key, token)
+        if status == 401 and renewable:
+            credential.reject(token)
+            if safe and not renewed:
+                renewed = True
+                continue
+        if status == 429 and safe and not throttled and retry in ('0', '1', '2'):
+            throttled = True
+            sleep(int(retry))
+            continue
+        # An uncertain write must return to receipt lookup before another attempt.
+        return status, data
+
+
+def _attempt(endpoint, method, path, body, key, token):
     headers = {'Accept': 'application/json'}
-    if endpoint['auth'] == 'bearer':
-        headers['Authorization'] = 'Bearer ' + endpoint['token']
+    if endpoint['auth'] == 'key':
+        headers['X-API-Key'] = token
     else:
-        headers['X-API-Key'] = endpoint['token']
+        headers['Authorization'] = 'Bearer ' + token
     if key:
         headers['Idempotency-Key'] = key
     if body is not None:
@@ -88,12 +115,12 @@ def request(endpoint, method, path, body=None, key=None):
         conn.request(method, path, body, headers)
         response = conn.getresponse()
         if response.status not in (200, 201, 202):
-            return response.status, {}
+            return response.status, {}, response.getheader('Retry-After')
         require(response.headers.get_content_type() == 'application/json',
                 'Expected a JSON response from the API.')
         raw = response.read(MAX_BYTES + 1)
         require(len(raw) <= MAX_BYTES, 'API response exceeded the size limit.')
-        return response.status, json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
+        return response.status, json.loads(raw.decode('utf-8'), object_pairs_hook=unique), None
     except Invalid:
         raise
     except (ValueError, RecursionError, OSError, http.client.HTTPException):
@@ -230,7 +257,7 @@ class Routes:
             self.endpoints[group] = {}
             for name, spec in specs.items():
                 endpoint_shape(spec, group, ['adapter','port','path','auth','token'] + ([] if self.lab else ['account']))
-                require(identifier(name) and spec['adapter'] in allowed and spec['auth'] in ('bearer','key'),
+                require(identifier(name) and spec['adapter'] in allowed and spec['auth'] in ('bearer','key','oauth2'),
                         'Unknown API name, authentication method or adapter.')
                 require(type(spec['port']) is int and 1024 <= spec['port'] <= 65535
                         and isinstance(spec['path'],str) and len(spec['path']) <= 160
@@ -238,7 +265,15 @@ class Routes:
                 require(isinstance(spec['token'],str) and re.fullmatch(r'[!-~]{1,512}',spec['token']),
                         'Missing or invalid local API credential.')
                 validate_translation(spec)
-                self.endpoints[group][name] = dict(spec, fields=spec.get('fields',{}).copy())
+                endpoint = dict(spec, fields=spec.get('fields',{}).copy())
+                if spec['auth'] == 'oauth2':
+                    path = spec['token_path']
+                    require(identifier(spec['client_id']) and isinstance(path,str) and len(path) <= 160
+                            and re.fullmatch(r'(/[a-zA-Z0-9_-]+)+',path)
+                            and path not in {spec['path'], spec.get('receipt_path')},
+                            'Invalid local token path or client ID.')
+                    endpoint['token'] = ClientCredentials(spec['port'], path, spec['client_id'], spec['token'])
+                self.endpoints[group][name] = endpoint
 
     def describe(self):
         info = {'lab':bool(self.lab)}
@@ -289,6 +324,9 @@ class Routes:
                     return sorted([r[field] for field in SOURCE] for r in rows)
                 require(canonical(fresh) == canonical(run['rows']),
                         'Source time or sign-off changed after review. Delivery held.')
+                # A register may have changed while waiting for the source or receipt.
+                if bridge.register_path:
+                    artifact = bridge.download(rid,'outbox')
                 method = METHODS[dst['adapter']]
                 status, ack = request(dst,method,path if method == 'PUT' else dst['path'],
                                       payload(dst,artifact),run['batch'])

@@ -1,4 +1,5 @@
 """Four independent loopback HTTP fixtures with synthetic time and a durable test ledger."""
+from base64 import b64encode
 import json
 import re
 import secrets
@@ -8,7 +9,8 @@ from datetime import date
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
+from time import monotonic
 from urllib.parse import parse_qs
 
 
@@ -134,12 +136,40 @@ class Handler(BaseHTTPRequestHandler):
         check(isinstance(body, dict))
         return body
 
+    def issue_token(self):
+        server = self.server
+        if self.command != 'POST' or not self.matches('Authorization', server.basic):
+            return 401, {'error': 'invalid_client'}
+        check(not self.headers.get_all('Transfer-Encoding'))
+        check(self.headers.get_all('Content-Type') == ['application/x-www-form-urlencoded'])
+        body = b'grant_type=client_credentials'
+        check(self.headers.get_all('Content-Length') == [str(len(body))])
+        check(self.rfile.read(len(body)) == body)
+        with server.lock:
+            now = monotonic()
+            server.grants = {k:v for k,v in server.grants.items() if v > now}
+            if len(server.grants) >= 256:
+                return 429, {}
+            token = secrets.token_urlsafe(32)
+            server.grants['Bearer '+token] = now + 60
+        return 200, {'token_type':'Bearer', 'access_token':token, 'expires_in':60}
+
+    def matches(self, name, expected):
+        values = self.headers.get_all(name, [])
+        return len(values) == 1 and secrets.compare_digest(values[0].encode(), expected.encode())
+
     def request_data(self):
         server = self.server
         check(self.headers.get_all('Host') == [f'127.0.0.1:{server.server_port}'])
-        name, value = server.credential
-        headers = self.headers.get_all(name, [])
-        if len(headers) != 1 or not secrets.compare_digest(headers[0].encode(), value.encode()):
+        if server.oauth:
+            if self.path == '/oauth/token':
+                return self.issue_token()
+            with server.lock:
+                now = monotonic()
+                if not any(expiry > now and self.matches('Authorization', key)
+                           for key,expiry in server.grants.items()):
+                    return 401, {}
+        elif not self.matches(*server.credential):
             return 401, {}
         path, _, query = self.path.partition('?')
         base, adapter = server.base, server.adapter
@@ -198,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def lab(db):
+def lab(db, *, oauth=False):
     """Run disposable authenticated providers. Only the identity and submitted batches persist."""
     db = Path(db)
     db.parent.mkdir(parents=True, exist_ok=True)
@@ -214,10 +244,17 @@ def lab(db):
             token = secrets.token_urlsafe(32)
             server = stack.enter_context(ThreadingHTTPServer(('127.0.0.1', 0), Handler))
             server.db, server.base, server.name, server.adapter = db, path, name, adapter
-            server.credential = (('Authorization', 'Bearer '+token) if auth == 'bearer'
-                                 else ('X-API-Key', token))
-            config[kind][name] = dict(adapter=adapter, port=server.server_port, path=path,
-                                      auth=auth, token=token)
+            server.oauth = oauth
+            spec = dict(adapter=adapter, port=server.server_port, path=path, auth=auth, token=token)
+            if oauth:
+                client_id = 'local-' + name
+                server.basic = 'Basic ' + b64encode(f'{client_id}:{token}'.encode()).decode()
+                server.grants, server.lock = {}, Lock()
+                spec.update(auth='oauth2', client_id=client_id, token_path='/oauth/token')
+            else:
+                server.credential = (('Authorization', 'Bearer '+token) if auth == 'bearer'
+                                     else ('X-API-Key', token))
+            config[kind][name] = spec
             thread = Thread(target=server.serve_forever, args=(0.03,), daemon=True)
             thread.start()
             stack.callback(thread.join)

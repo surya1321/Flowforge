@@ -8,7 +8,8 @@ import sqlite3
 
 from api_lab import lab
 from connectors import Routes
-from payroll import Bridge, Invalid, iso, require
+from payroll import Invalid, iso, require, review_status
+from practice import practice_routes, workspace
 from server import read_profile
 
 
@@ -27,6 +28,8 @@ def cycle(bridge, routes, source, target, period, *, release=False):
         with bridge.tx() as conn:
             run = bridge.load(conn,rid)
     rid = run['id']
+    if review_status(run) in ('payment hold','payee review'):
+        release = False
     if release and run['state']=='approved':
         bridge.change(rid,run['version'],'deliver')
         with bridge.tx() as conn:
@@ -35,18 +38,21 @@ def cycle(bridge, routes, source, target, period, *, release=False):
         routes.sync(bridge,rid,run['version'])
         with bridge.tx() as conn:
             run = bridge.load(conn,rid)
-    return dict(run=rid,period=period,source=source,target=target,state=run['state'],
+    check = run.get('payee_check',{}).get('status','off')
+    return dict(payee_check=check,run=rid,period=period,source=source,target=target,state=review_status(run),payee_issues=run.get('payee_check',{}).get('count',0),
                 entries=len(run['rows']),hours=run['hours'],exceptions=len(run['rows'])-run['valid'])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--practice',action='store_true')
+    parser.add_argument('--payees',type=Path)
     mode.add_argument('--api-lab',action='store_true')
     mode.add_argument('--connectors',type=Path)
     parser.add_argument('--tenant',default='Orchard')
     parser.add_argument('--profile',type=Path)
-    parser.add_argument('--db',type=Path,default=Path('runtime/flow.sqlite3'))
+    parser.add_argument('--db',type=Path)
     parser.add_argument('--release-approved',action='store_true',
                         help='Stage and send only a previously approved export, or check its receipt')
     parser.add_argument('source')
@@ -59,8 +65,10 @@ def main():
         require(not pause.exists() and not pause.is_symlink(),'Local processing is paused.')
         with ExitStack() as stack:
             profile = read_profile(args.profile) if args.profile else {}
-            bridge = Bridge(args.db,args.tenant,**profile)
-            if args.api_lab:
+            bridge = workspace(args,profile)
+            if args.practice:
+                routes = stack.enter_context(practice_routes(bridge))
+            elif args.api_lab:
                 routes = Routes(stack.enter_context(lab(str(bridge.db)+'.providers.sqlite3')))
             else:
                 routes = Routes.from_file(args.connectors,bridge.tenant)

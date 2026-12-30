@@ -45,3 +45,20 @@ Keep OpenAPI analysis offline. Generate a reviewed registry for existing adapter
 - An earlier fixture runner ignored arbitrary CLI arguments, which could make the built-in results look like evidence about operator files. It now rejects all inputs and reports only the stage of a failure.
 - The independent fixture checks bind expected rows and endpoints before test approval. Deliberately changed workers, crosswalks and sign-offs stop the run. This approval path has no access to arbitrary routes or uploaded files.
 - The weekly job separates initial import from release. It cannot replace an open draft, decide approval or redirect a stored route. It checks the original receiver first when retrying. A local pause file blocks the next job.
+
+## Payee checks and supervised practice · 30 December 2026
+
+Keep payment references separate from earnings data. The trusted register is pinned to a workspace. Check one client record per worker before approval and require another review if instructions change before the first send. Retain fixed reason messages and record numbers. Never add bank data to the earnings file. Existing time-only workspaces do not gain an implicit payee list.
+
+| Finding in development | Resolution and regression |
+| --- | --- |
+| An employee name or birth-date field could attract an identifier suggestion | Restrict the vocabulary and decline uncertain names. Review synthetic evaluation in MAPPING.md. |
+| Payment controls loaded before their shared helpers | Attach after the application script and wait for document readiness. Browser tests fail on page errors. |
+| An unreadable replacement or escaped binary file could leave a prior match usable | Clear the match in a separate transaction before reading the file. Test interruption, malformed files and a 260,000-byte NUL input. |
+| Losing the register during the final source check still allowed a write attempt | Recheck the register before writing. Test zero receiver writes in this failure. Keep internal receipt and hold recording available if a send was already accepted. |
+| The command and audit could report ready during a payee hold | Show the payee review state consistently and report time exceptions and reference issues separately. |
+| A workflow import could replace an existing draft | Use a guarded import and reopen the original run for the same route and week. |
+| Credentials can expire after a receiver has stored a batch | Refresh access for safe reads. Check the original receiver before retrying an uncertain write. Test one receiver effect with a 401 after storage. |
+| A stopped worker could interrupt review | Keep the database and register outside the worker. Rotate the access link, restart with bounded delays and test that a held draft stays held. |
+
+All examples are local and synthetic. This is a single-operator control demonstration. A separate operator identity, provider-specific sign-off verification, money calculations and real bank validation remain outside the verified scope. See [payment checks](PAYMENT_CHECKS.md) and [operations](OPERATIONS.md).

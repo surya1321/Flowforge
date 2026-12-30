@@ -6,7 +6,10 @@
   <meta name="referrer" content="no-referrer">
   <title>Payroll integrations · FlowForge</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/workflow.css">
   <script defer src="/app.js"></script>
+  <script defer src="/payments.js"></script>
+  <script defer src="/workflow.js"></script>
 </head>
 <body>
 <header>
@@ -23,6 +26,7 @@
       <button id="work" aria-pressed="true">Payroll runs</button>
       <button id="maps" aria-pressed="false">Mappings</button>
       <button id="builder" aria-pressed="false">Connector builder</button>
+      <button id="workflow" aria-pressed="false">Workflows</button>
     </nav>
     <span class="tenant"><span class="dot"></span><b id="tenant">Local</b><span>Sandbox</span></span>
   </div>
@@ -38,6 +42,42 @@
       <button id="sample" data-icon="down">Sample CSV</button>
       <button id="import" class="primary" data-icon="up">Import CSV</button>
       <input hidden id="upload" type="file" accept=".csv,text/csv" aria-label="Timesheet CSV">
+    </div>
+  </div>
+  <div id="designer" hidden>
+    <p id="flowUnavailable" class="panel" hidden>Workflows need registered local APIs. Start the console with <code>--api-lab</code> to try four sample routes, or use <code>--connectors</code> with your reviewed registry.</p>
+    <div id="flowEditor" hidden>
+      <section class="panel flowLibrary" aria-label="Connector library">
+        <h2>Connectors</h2>
+        <p>Drag to the matching slot, or select a connector to add it.</p>
+        <h3>Time sources</h3>
+        <div id="flowSources"></div>
+        <h3>Payroll destinations</h3>
+        <div id="flowTargets"></div>
+      </section>
+      <section class="panel flowBoard" aria-labelledby="flowHeading">
+        <div class="flowBar">
+          <div><h2 id="flowHeading">Weekly payroll</h2><p>Local APIs · Synthetic data only</p></div>
+          <select id="flowSaved" aria-label="Load a saved workflow"><option value="">Saved workflows</option></select>
+          <button id="flowDelete" hidden>Forget</button>
+          <button id="flowSave" disabled>Save workflow</button>
+        </div>
+        <div class="flowCanvas">
+          <ol id="flowSteps" aria-label="Workflow sequence">
+            <li id="flowFrom" class="flowDrop"></li>
+            <li id="flowMap"></li>
+            <li id="flowReview"></li>
+            <li id="flowTo" class="flowDrop"></li>
+            <li id="flowVerify"></li>
+          </ol>
+          <p id="flowHint" role="status"></p>
+        </div>
+        <form class="flowBar" id="flowStart">
+          <div><label for="flowWeek">Week ending</label><input id="flowWeek" type="date" required></div>
+          <p id="flowAction"></p>
+          <button class="primary" id="flowImport" disabled>Import for review</button>
+        </form>
+      </section>
     </div>
   </div>
   <div id="studio" hidden>
@@ -198,6 +238,21 @@
             </form>
           </details>
           <button id="restore" hidden>Restore draft</button>
+          <section id="payees" aria-labelledby="payeeTitle" hidden>
+            <h3 id="payeeTitle"></h3>
+            <p id="payeeAdvice"></p>
+            <ul id="payeeIssues" role="status"></ul>
+            <button id="pausePayees" hidden>Pause for changed instructions</button>
+            <button id="confirmPayees" hidden>Reconfirm original payees</button>
+            <div id="payeeActions">
+              <div id="practiceButtons">
+                <button id="practiceError">Try wrong account</button>
+                <button id="practiceFix">Try corrected file</button>
+              </div>
+              <button id="choosePayees">Check client CSV</button>
+              <input id="payeeFile" type="file" accept=".csv,text/csv" hidden aria-label="Client reference file">
+            </div>
+          </section>
           <button id="approve" class="primary" hidden>Approve payroll file</button>
           <button id="deliver" class="primary" hidden>Stage in local outbox</button>
           <button id="sync" class="primary" hidden>Send and verify</button>
