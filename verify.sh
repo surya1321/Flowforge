@@ -8,3 +8,4 @@ node browser.cjs
 node mapping-browser.cjs
 node workflow-browser.cjs
 node review-browser.cjs
+node accounts-browser.cjs

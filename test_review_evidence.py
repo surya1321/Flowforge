@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from api_lab import count_batches, lab, signoff_report
+from api_lab import count_batches, lab, shifts, signoff_report
 from connectors import Routes
 from payees import EXAMPLE, exercise
 from payroll import Bridge, Invalid, sample
@@ -64,6 +64,25 @@ class ReviewEvidence(unittest.TestCase):
                     self.routes.pull(self.preparer,*PAIR)
                 self.assertEqual(self.preparer.view()['runs'],[])
                 self.assertEqual(count_batches(self.ledger),0)
+
+    def test_one_worker_two_locations_requires_final_approval_at_both(self):
+        time = shifts({'weekEnding':PAIR[-1]})
+        report = signoff_report('shifts','period='+PAIR[-1])
+        # The same worker covers Fresh in West and Cold in East on different days.
+        time['results'][1]['badge'] = 'W005'
+        report['entries'][1]['worker'] = 'W005'
+        with patch('api_lab.shifts',return_value=time), patch('api_lab.signoff_report',return_value=report):
+            report['entries'][1]['status'] = 'pending'
+            with self.assertRaisesRegex(Invalid,'not final'):
+                self.routes.pull(self.preparer,*PAIR)
+            self.assertFalse(self.preparer.view()['runs'])
+            report['entries'][1]['status'] = 'final'
+            run = self.staged()
+            self.assertEqual(run['hours'],'25.50')
+            report['entries'][0]['status'] = 'revoked'
+            with self.assertRaisesRegex(Invalid,'not final'):
+                self.routes.sync(self.preparer,run['id'],run['version'])
+            self.assertEqual(count_batches(self.ledger),0)
 
     def test_revocation_and_new_final_revision_hold_an_approved_batch(self):
         original = self.staged()

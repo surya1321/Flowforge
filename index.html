@@ -12,7 +12,53 @@
   <script defer src="/workflow.js"></script>
 </head>
 <body>
-<header>
+<noscript>Please enable JavaScript to run the payroll sandbox.</noscript>
+<p id="boot" class="wrap" role="status">Checking workspace access…</p>
+<section id="signIn" class="panel" role="main" aria-labelledby="loginTitle" hidden>
+  <div class="loginBrand">
+    <strong class="logo">
+      <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#284acc"/>
+        <path d="M8 8h22l-5 6H8Z" fill="white"/>
+        <path d="M8 17h15l-5 6H8Z" fill="#88eddb"/>
+        <path d="M8 26h8l-5 5H8Z" fill="white"/>
+      </svg>FlowForge
+    </strong>
+    <svg class="handoff" viewBox="0 0 320 146" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M73 50h87v46h88" stroke="#8ba4eb" stroke-width="3"/>
+      <g fill="#fff" stroke="#bdcdf5" stroke-width="1.5">
+        <rect x="9" y="10" width="94" height="79" rx="13"/>
+        <rect x="217" y="57" width="94" height="79" rx="13"/>
+      </g>
+      <g stroke-width="5">
+        <path d="M26 31h28" stroke="#294bcc"/>
+        <path d="M26 50h60M26 68h43M234 97h60M234 115h43" stroke="#d5e0fa"/>
+        <path d="M234 78h28" stroke="#067363"/>
+      </g>
+      <circle cx="160" cy="73" r="27" fill="#294bcc"/>
+      <path d="M160 59l12 5v8c0 8-6 12-12 15-6-3-12-7-12-15v-8zM155 73l4 4 6-7" stroke="white" stroke-width="2"/>
+      <circle cx="296" cy="59" r="15" fill="#067363"/>
+      <path d="M290 59l4 4 8-8" stroke="white" stroke-width="2.5"/>
+    </svg>
+    <div>
+      <h2>Time to payroll</h2>
+      <p>One account prepares the batch. A separate reviewer checks it before release.</p>
+    </div>
+  </div>
+  <form id="login" method="post">
+    <span class="eyebrow">Local payroll workspace</span>
+    <h1 id="loginTitle">Sign in</h1>
+    <p id="loginNotice" role="status" hidden></p>
+    <label for="username">Username</label>
+    <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <p id="loginError" role="alert" hidden></p>
+    <button id="loginButton" type="submit" class="primary">Sign in</button>
+    <p class="sessionNote">Synthetic data only. Reloading this page signs you out.</p>
+  </form>
+</section>
+<header id="workspaceHeader" hidden>
   <div class="wrap header">
     <strong class="logo">
       <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
@@ -31,12 +77,11 @@
     <span class="tenant"><span class="dot"></span><b id="tenant">Local</b><span>Sandbox</span></span>
   </div>
 </header>
-<main class="wrap">
-  <noscript>Please enable JavaScript to run the payroll sandbox.</noscript>
+<main id="workspaceBody" class="wrap" hidden>
   <div id="error" role="alert" hidden></div>
   <span role="status" id="notice"></span>
   <div class="topbar">
-    <div><div class="eyebrow">Integrations &nbsp; / &nbsp; Time &amp; attendance</div><h1 id="title">Time to payroll</h1></div>
+    <div><div class="eyebrow">Integrations &nbsp; / &nbsp; Time &amp; attendance</div><h1 id="title" tabindex="-1">Time to payroll</h1></div>
     <div class="actions" id="payrollActions">
       <button id="refresh" title="Refresh workspace" aria-label="Refresh workspace" data-icon="refresh"></button>
       <button id="sample" data-icon="down">Sample CSV</button>
@@ -50,10 +95,11 @@
       <path d="m8.5 12 2.5 2.5 4.5-5"/>
     </svg>
     <div>
-      <h2 id="accessRole"></h2>
+      <h2><span id="accessRole"></span><span id="actor" hidden></span></h2>
       <p id="accessGuide"></p>
     </div>
     <button id="openReview" hidden></button>
+    <button id="logout" hidden>Sign out</button>
   </section>
   <div id="designer" hidden>
     <p id="flowUnavailable" class="panel" hidden>Workflows need registered local APIs. Start the console with <code>--api-lab</code> to try four sample routes, or use <code>--connectors</code> with your reviewed registry.</p>

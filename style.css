@@ -87,6 +87,29 @@ tr.problem{background:#fffbf2}
 footer{margin:20px 0;color:var(--slate);font-size:13px}
 #error{padding:12px;border-radius:8px;background:#ffe5df;color:#8d2c19;margin-top:20px;overflow-wrap:anywhere}
 #notice{position:absolute;left:-10000px}
+#boot{margin:24px auto}
+body:has(#signIn:not([hidden])){display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:24px 16px}
+#signIn{display:grid;grid-template-columns:1fr 1.12fr;width:min(100%,830px);box-shadow:0 12px 44px #213e7e10;border-radius:20px}
+.loginBrand,#login{padding:clamp(28px,4vw,52px);min-width:0}
+.loginBrand{display:flex;flex-direction:column;justify-content:space-between;gap:36px;background:linear-gradient(140deg,#f3f7ff,#e2ecff);border-right:1px solid var(--line)}
+.loginBrand h2{font-size:25px;letter-spacing:-.7px;margin-bottom:6px}
+.loginBrand p{color:#425875}
+.handoff{width:100%;background:radial-gradient(#c9d7f2 1px,transparent 1px) 0 0/14px 14px}
+#login{align-self:center}
+#login .eyebrow{color:var(--blue)}
+#login label{display:block;margin:18px 0 6px;font-weight:600}
+#login input,#login button{width:100%;font-size:16px;min-height:46px}
+#login button{margin-top:22px}
+#loginNotice,#loginError{margin-top:14px;padding:10px 12px;border-radius:8px;font-size:13px;overflow-wrap:anywhere}
+#loginNotice{background:var(--paper)}
+#loginError{background:#ffede9;color:#8d2c19}
+.sessionNote{font-size:13px;margin-top:14px}
+@media(max-width:680px){
+ #signIn{grid-template-columns:minmax(0,1fr);max-width:440px}
+ .loginBrand{border-right:0;border-bottom:1px solid var(--line);padding:18px 24px}
+ .loginBrand :is(.handoff,div){display:none}
+ #login{padding:24px}
+}
 @media(max-width:1050px){
  .grid{grid-template-columns:minmax(0,1fr) 275px}
  #stats div{padding:0 12px}
@@ -232,6 +255,10 @@ footer{margin:20px 0;color:var(--slate);font-size:13px}
 #access[data-role=reviewer]{color:var(--mint);background:#edf9f6;border-color:#bfded6}
 #access svg{flex:none}
 #access h2{font-size:15px;letter-spacing:0}
+#actor{overflow-wrap:anywhere;font-weight:500}
+#actor::before{content:" · "}
+#logout{flex:none;min-height:42px;margin-left:auto}
+#openReview:not([hidden])+#logout{margin-left:0}
 #access p{font-size:13px;color:#384e6a}
 #openReview{margin-left:auto;flex:none;color:inherit;border-color:currentColor}
 #reviewReason{padding:10px 12px;background:#fff2da;color:#834100;font-weight:600;border-radius:8px}
@@ -242,9 +269,12 @@ footer{margin:20px 0;color:var(--slate);font-size:13px}
 #sourceCheck{margin:12px 0 0;color:var(--mint);font-weight:600}
 #sourceCheck::before{content:"✓";padding-right:6px}
 @media(max-width:660px){
- #access{display:grid;grid-template-columns:24px 1fr;align-items:start;gap:10px;padding:13px 14px}
+ #access{display:grid;grid-template-columns:24px minmax(0,1fr);align-items:start;gap:10px;padding:13px 14px}
  #access svg{width:24px;height:24px}
  #openReview{grid-column:2;margin-left:0;justify-self:start}
+ #access:has(#logout:not([hidden])){grid-template-columns:24px minmax(0,1fr) auto}
+ #logout{grid-column:3;grid-row:1;padding:7px 10px}
+ #access:has(#logout:not([hidden])) #openReview{grid-column:2/-1}
 }
 @media(max-width:660px){
  #access:not([hidden])~#session #runs{font-size:13px}

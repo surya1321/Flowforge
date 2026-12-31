@@ -2,6 +2,8 @@
 
 Use this exercise to see what happens when a client sends the wrong payment reference or a time approval changes. The practice services and people are fictional. Keep all data synthetic.
 
+For a sign-in screen and an audit that identifies accounts, use [named review](ACCOUNTS.md). The walkthrough below uses private links.
+
 ## Try both roles
 
 Start in a private working directory with Python 3.12 on Linux.

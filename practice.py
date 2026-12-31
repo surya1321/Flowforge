@@ -12,10 +12,16 @@ def workspace(args, profile):
     if args.practice:
         require(not args.payees and not profile and args.tenant == 'Orchard',
                 'Practice mode uses the built-in Orchard profile and register.')
-    dual = getattr(args,'dual_review',False)
+    accounts = None
+    if getattr(args, 'accounts', None):
+        from accounts import Accounts
+        accounts = Accounts(args.accounts, args.tenant)
+    dual = accounts is not None or getattr(args,'dual_review',False)
     default = 'practice' if args.practice else 'flow'
-    db = args.db or Path('runtime') / (default + ('-review' if dual else '') + '.sqlite3')
-    bridge = Bridge(db, args.tenant, payees=EXAMPLE if args.practice else args.payees, dual_review=dual, **profile)
+    suffix = '-accounts' if accounts else '-review' if dual else ''
+    db = args.db or Path('runtime') / (default + suffix + '.sqlite3')
+    bridge = Bridge(db, args.tenant, payees=EXAMPLE if args.practice else args.payees, dual_review=dual,
+                    accounts=accounts, **profile)
     return bridge
 
 

@@ -10,9 +10,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 
+from accounts import Throttled
 from connectors import Routes, unique
 from spec_builder import design
-from payroll import Invalid, require
+from payroll import Invalid, SessionEnded, require
 from practice import practice_routes, workspace
 from transport import Pending, destination_id, exchange
 
@@ -38,6 +39,18 @@ class Console(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def read_json(self, limit):
+        lengths = self.headers.get_all('Content-Length', [])
+        require(len(lengths) == 1 and not self.headers.get_all('Transfer-Encoding'),
+                'Supply one request size.')
+        length = int(lengths[0])
+        require(0 <= length <= limit, 'Invalid request size.')
+        data = self.rfile.read(length)
+        require(len(data) == length, 'Incomplete request.')
+        payload = json.loads(data or b'{}', object_pairs_hook=unique)
+        require(isinstance(payload, dict), 'Expected a JSON object.')
+        return payload
+
     def handle_request(self):
         bridge = self.server.bridge
         routes = self.server.routes
@@ -56,6 +69,8 @@ class Console(BaseHTTPRequestHandler):
             with bridge.tx() as db:
                 present = db.execute('SELECT 1 FROM tenants WHERE name=?',(bridge.tenant,)).fetchone()
             try:
+                if bridge.accounts:
+                    bridge.accounts.check()
                 if bridge.register_path:
                     bridge.trusted_payees()
             except Invalid:
@@ -71,11 +86,36 @@ class Console(BaseHTTPRequestHandler):
         if get and self.path == '/favicon.ico':
             return self.reply(204, b'')
         headers = self.headers.get_all('Authorization',[])
-        bridge = next((session for token,session in self.server.sessions.items()
-                       if len(headers)==1 and secrets.compare_digest(
-                           headers[0].encode(),('Bearer '+token).encode())),None)
-        if bridge is None:
-            return self.reply(401, {'error': 'Open the current private URL from your terminal.'})
+        accounts = bridge.accounts
+        if get and self.path == '/api/access':
+            return self.reply(200, {'named':accounts is not None})
+        if accounts:
+            if not get and self.path == '/api/login':
+                require(not headers and len(self.headers.get_all('Content-Type', [])) == 1
+                        and self.headers.get_content_type() == 'application/json', 'Use a JSON sign-in request.')
+                body = self.read_json(4096)
+                require(set(body) == {'username','password'} and all(isinstance(v,str) for v in body.values()),
+                        'Enter a username and passphrase.')
+                try:
+                    result = accounts.login(body['username'], body['password'])
+                except Throttled as exc:
+                    return self.reply(429, {'error':str(exc)})
+                if result is None:
+                    return self.reply(401, {'error':'Check your username and passphrase.'})
+                return self.reply(200, result)
+            if len(headers) != 1:
+                raise SessionEnded('Sign in again to continue.')
+            if not get and self.path == '/api/logout':
+                if not accounts.resolve(headers[0], logout=True):
+                    raise SessionEnded('Sign in again to continue.')
+                return self.reply(200, {'ok':True})
+            bridge = bridge.signed_in(headers[0])
+        else:
+            bridge = next((session for token,session in self.server.sessions.items()
+                           if len(headers)==1 and secrets.compare_digest(
+                               headers[0].encode(),('Bearer '+token).encode())),None)
+            if bridge is None:
+                return self.reply(401, {'error': 'Open the current private URL from your terminal.'})
         if get and self.path == '/api':
             return self.reply(200, snapshot())
         download = re.fullmatch(r'/api/(\d+)/(export|audit|receipt)', self.path)
@@ -92,15 +132,13 @@ class Console(BaseHTTPRequestHandler):
             return self.reply(404, {'error': 'Unknown request.'})
         if not bridge.permits(match[1]):
             return self.reply(403, {'error':'Action unavailable for this role.'})
-        length = int(self.headers.get('Content-Length', '0'))
         # JSON wraps two escaped specifications. Bound each decoded document separately.
         limit = {'design':2_100_000, 'verify_payees':3_000_100}.get(match[1],1_500_000)
-        require(0 <= length <= limit, 'Invalid request size.')
-        payload = json.loads(self.rfile.read(length) or b'{}', object_pairs_hook=unique)
-        require(isinstance(payload, dict), 'Expected a JSON object.')
+        payload = self.read_json(limit)
+        bridge.check_session()
         action = match[1]
         if bridge.role:
-            require(not {'role','actor','review','reviewer','review_reason'} & payload.keys(),
+            require(not {'role','actor','review','reviewer','review_reason','submitted_by','approved_by','username'} & payload.keys(),
                     'Use only the fields for this action.')
             if action in ('approve','submit_review','return_review','deliver','ack'):
                 fields = {'id','version','reason'} if action=='return_review' else {'id','version'}
@@ -150,6 +188,8 @@ class Console(BaseHTTPRequestHandler):
     def dispatch(self):
         try:
             self.handle_request()
+        except SessionEnded as exc:
+            self.reply(401, {'error':str(exc)})
         except Invalid as exc:
             self.reply(400, {'error': str(exc)})
         except (ValueError, OverflowError, RecursionError):
@@ -166,6 +206,9 @@ def serve(bridge, port=0, routes=None, *, practice=False):
     http.practice = practice
     http.routes = routes
     http.lab_lock = Lock()
+    if bridge.accounts:
+        http.sessions = {}
+        return http
     http.token = secrets.token_urlsafe(32)
     http.sessions = {http.token:bridge}
     if bridge.role:
@@ -210,6 +253,7 @@ def main():
     parser.add_argument('--send', type=int, help='Staged run ID for local SFTP')
     parser.add_argument('--config', type=Path, help='Private loopback SFTP JSON settings')
     parser.add_argument('--dual-review',action='store_true',help='Separate local preparer and reviewer sessions')
+    parser.add_argument('--accounts', type=Path, help='Private local roster for named review sessions')
     parser.add_argument('--payees',type=Path,help='Trusted synthetic payee register for a new workspace')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--practice',action='store_true',help='Local OAuth examples with mandatory payee checks')
@@ -219,6 +263,7 @@ def main():
     try:
         pause = Path('runtime/PAUSE')
         require(not pause.exists() and not pause.is_symlink(), 'Local processing is paused.')
+        require(not (args.accounts and args.send is not None), 'Named workspaces require interactive sign-in.')
         profile = read_profile(args.profile) if args.profile else {}
         bridge = workspace(args, profile)
         if args.send is not None:
@@ -237,6 +282,8 @@ def main():
             elif args.connectors:
                 routes = Routes.from_file(args.connectors, bridge.tenant)
             http = stack.enter_context(serve(bridge, args.port, routes, practice=args.practice))
+            if bridge.accounts:
+                print(f'http://127.0.0.1:{http.server_port}/', flush=True)
             for token, session in http.sessions.items():
                 label = session.role+' ' if session.role else ''
                 print(f'{label}http://127.0.0.1:{http.server_port}/#{token}',flush=True)

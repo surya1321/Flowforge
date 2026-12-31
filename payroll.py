@@ -27,6 +27,10 @@ class Invalid(ValueError):
     pass
 
 
+class SessionEnded(Invalid):
+    pass
+
+
 def require(condition, message):
     if not condition:
         raise Invalid(message)
@@ -122,6 +126,8 @@ def reset_review(run):
     # A prior handoff cannot authorize an edited, retired or restored file.
     if 'review' in run:
         run.update(review='draft', review_reason=None)
+        run.pop('submitted_by', None)
+        run.pop('approved_by', None)
 
 
 def transform(run, mapping):
@@ -194,7 +200,7 @@ RETURN_REASONS = ('hours','mapping','payees','signoff')
 
 
 class Bridge:
-    def __init__(self, db, tenant='Orchard', mapping=None, aliases=None, *, payees=None, dual_review=False):
+    def __init__(self, db, tenant='Orchard', mapping=None, aliases=None, *, payees=None, dual_review=False, accounts=None):
         self.db, self.tenant = Path(db), tenant
         require(identifier(tenant), 'Invalid workspace ID.')
         self.demo = mapping is None
@@ -210,6 +216,9 @@ class Bridge:
                 and all(identifier(v) for v in aliases.values()), 'Invalid column map.')
         require(len({aliases.get(k,k) for k in SOURCE}) == len(SOURCE), 'Ambiguous source headings.')
         require(not dual_review or payees, 'Separate review requires practice mode or a trusted payee register.')
+        require(accounts is None or (dual_review and accounts.tenant == tenant),
+                'Named access requires the matching review workspace.')
+        self.accounts, self.actor, self._session = accounts, None, None
         self.role = 'preparer' if dual_review else None
         self.register_path = Path(payees).resolve() if payees else None
         if self.register_path:
@@ -229,6 +238,8 @@ class Bridge:
                 settings.append(self.register_id)
             if dual_review:
                 settings.append({'dual_review':True})
+            if accounts:
+                settings.append({'accounts': accounts.pin})
             config = json.dumps(settings, sort_keys=True)
             c.execute('INSERT OR IGNORE INTO tenants VALUES (?,?,?)', (tenant, json.dumps(mapping), config))
             require(c.execute('SELECT config FROM tenants WHERE name=?',(tenant,)).fetchone()[0] == config,
@@ -236,15 +247,31 @@ class Bridge:
         self.aliases = aliases
         self.initial_mapping = json.dumps(mapping)
 
+    def signed_in(self, bearer):
+        identity = self.accounts.resolve(bearer) if self.accounts else None
+        if not identity:
+            raise SessionEnded('Sign in again to continue.')
+        other = copy(self)
+        other.role, other.actor = identity
+        other._session = bearer
+        return other
+
+    def check_session(self):
+        if self.accounts and (not self._session or
+                              self.accounts.resolve(self._session) != (self.role, self.actor)):
+            raise SessionEnded('Sign in again to continue.')
+
     def reviewer(self):
         # Each request uses a distinct role-bound view. Never mutate the role
         # on a bridge shared by the threaded HTTP server.
-        require(self.role == 'preparer', 'Start the workspace in separate review mode.')
+        require(not self.accounts and self.role == 'preparer', 'Start the workspace in separate review mode.')
         other = copy(self)
         other.role = 'reviewer'
         return other
 
     def permits(self, action):
+        if self.accounts and not self.actor:
+            return False
         if self.role is None:
             return action not in ('submit_review','return_review')
         if self.role == 'reviewer':
@@ -253,7 +280,8 @@ class Bridge:
 
     def record(self, run, text):
         if self.role:
-            text = self.role.title() + ' · ' + text
+            who = self.role.title() + (f' ({self.actor})' if self.actor else '')
+            text = who + ' · ' + text
         run['events'].append({'time': now(), 'text': text})
         run['version'] += 1
 
@@ -266,6 +294,8 @@ class Bridge:
                     'Resolve time and payee checks before submitting.')
             self.trusted_payees()
             run.update(review='submitted', review_reason=None)
+            if self.accounts:
+                run['submitted_by'] = self.actor
             self.record(run, 'Submitted for independent review')
         else:
             require(run['review']=='submitted', 'Wait for the preparer to submit this version.')
@@ -304,13 +334,14 @@ class Bridge:
 
     def view(self, selected=None):
         with self.tx() as c:
+            self.check_session()
             runs = [json.loads(r[0]) for r in c.execute('SELECT data FROM runs WHERE tenant=? ORDER BY id DESC',(self.tenant,))]
             for run in runs:
                 run['review_status'] = review_status(run)
             demo = sample().split('\r\n',1)[1]
             maps = {key:json.loads(value) for key,value in c.execute(
                 'SELECT route,mapping FROM api_mappings WHERE tenant=?',(self.tenant,))}
-            return dict(tenant=self.tenant, role=self.role, demo=self.demo, mapping=self.mapping(c), routeMappings=maps,
+            return dict(tenant=self.tenant, role=self.role, actor=self.actor, demo=self.demo, mapping=self.mapping(c), routeMappings=maps,
                         selected=selected, runs=runs,
                         sample=render([[self.aliases.get(k,k) for k in SOURCE]]) + demo)
 
@@ -350,6 +381,7 @@ class Bridge:
             canonical = [canonical,signoff]
         fingerprint = digest(json.dumps(canonical).encode())
         with self.tx() as c:
+            self.check_session()
             prior = c.execute('SELECT id FROM runs WHERE tenant=? AND fingerprint=?',(self.tenant,fingerprint)).fetchone()
             if prior:
                 original = self.load(c,prior[0])
@@ -390,6 +422,10 @@ class Bridge:
     def change(self, rid, version, action, **body):
         require(self.permits(action), 'Action unavailable for this role.')
         with self.tx() as c:
+            # A remote side effect may already exist. Keep the receipt or hold
+            # even if the operator logged out while the receiver was responding.
+            if action not in ('api_hold','api_receipt','sftp_hold','sftp_receipt'):
+                self.check_session()
             run = self.load(c,rid)
             require(type(version) is int and version == run['version'], 'Stale review. Refresh before continuing.')
             if action == 'restore':
@@ -413,6 +449,10 @@ class Bridge:
                 return rid
             if self.role and action in ('approve','confirm_payees'):
                 require(run['review']=='submitted','Wait for the preparer to submit this version.')
+                if self.accounts:
+                    require(run.get('submitted_by') == self.accounts.records['preparer']['username']
+                            and run['submitted_by'] != self.actor, 'Separate submission required.')
+                    run['approved_by'] = self.actor
                 run['review'] = 'approved'
             if self.role and action in ('deliver','api_attempt','sftp','ack','reconcile'):
                 require(run['review']=='approved', 'This file needs independent approval.')
@@ -567,6 +607,10 @@ class Bridge:
         if kind in ('export','outbox'):
             if release and self.role:
                 require(run.get('review')=='approved', 'This file needs independent approval.')
+                if self.accounts:
+                    require(run.get('approved_by') == self.accounts.records['reviewer']['username']
+                            and run.get('submitted_by') == self.accounts.records['preparer']['username'],
+                            'Missing account approval.')
             if release and self.register_path:
                 self.trusted_payees()
                 require(run.get('payee_check',{}).get('status') == 'matched', 'Payee check required.')
@@ -576,6 +620,7 @@ class Bridge:
     def download(self,rid,kind):
         require(self.permits(kind), 'Download unavailable for this role.')
         with self.tx() as c:
+            self.check_session()
             run = self.load(c,rid)
             if kind == 'audit':
                 check = run.get('payee_check',{})

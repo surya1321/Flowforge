@@ -22,10 +22,116 @@ for (const b of document.querySelectorAll('[data-icon]')) {
   b.prepend(icon)
 }
 
-const token = location.hash.slice(1) || sessionStorage.getItem('flow-auth')
-if (location.hash) {
-  history.replaceState(null, '', location.pathname)
-  sessionStorage.setItem('flow-auth',token)
+// Link mode can resume in this tab. Named sessions live in this document only.
+let token = location.hash.slice(1), named = false, expiresAt = 0
+if (token) history.replaceState(null, '', location.pathname)
+
+async function startWorkspace() {
+  try {
+    const response=await fetch('/api/access')
+    if (!response.ok) throw new Error()
+    named=(await response.json()).named
+    if (named===true) {
+      token=''
+      try { sessionStorage.removeItem('flow-auth') } catch { /* Storage may be disabled. */ }
+      $('boot').hidden=true
+      $('signIn').hidden=false
+      const reason=history.state?.exit
+      history.replaceState(null,'',location.pathname)
+      if (reason) {
+        $('loginNotice').hidden=false
+        $('loginNotice').textContent=reason==='expired' ? 'Your session ended. Sign in again to continue.'
+          : reason==='unconfirmed' ? 'This tab is signed out. Server sign-out could not be confirmed.'
+          : 'You signed out.'
+      }
+      $('username').focus()
+      return
+    }
+    if (named!==false) throw new Error()
+    if (token) sessionStorage.setItem('flow-auth',token)
+    else token=sessionStorage.getItem('flow-auth')
+    $('boot').hidden=true
+    showConsole()
+    await request()
+  } catch {
+    $('boot').textContent='Workspace unavailable. Check the local server and reload this page.'
+  }
+}
+
+function showConsole() {
+  $('signIn').hidden=true
+  $('workspaceHeader').hidden=$('workspaceBody').hidden=false
+}
+
+async function leaveWorkspace(reason) {
+  if (!named || !token) return
+  const bearer=token
+  token=''
+  $('workspaceHeader').hidden=$('workspaceBody').hidden=true
+  $('boot').textContent='Signing out…'
+  $('boot').hidden=false
+  // Hide payroll before contacting the service. Reload to discard the entire
+  // document so that forms, tables and in-memory files cannot cross accounts.
+  try {
+    const response=await fetch('/api/logout',{
+      method:'POST',keepalive:true,body:'{}',signal:AbortSignal.timeout(4000),
+      headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'}
+    })
+    if (!response.ok && response.status!==401 && reason==='logout') reason='unconfirmed'
+  } catch {
+    if (reason==='logout') reason='unconfirmed'
+  }
+  if (reason!=='navigation') {
+    history.replaceState({exit:reason},'',location.pathname)
+    location.reload()
+  }
+}
+
+$('logout').onclick=()=>leaveWorkspace('logout')
+window.addEventListener('pagehide',()=>leaveWorkspace('navigation'))
+window.addEventListener('pageshow',event=>{
+  if (named && event.persisted) location.reload()
+})
+document.addEventListener('visibilitychange',()=>{
+  if (named && Date.now()>=expiresAt) leaveWorkspace('expired')
+})
+
+$('login').onsubmit=async event=>{
+  event.preventDefault()
+  const button=$('loginButton')
+  if (button.disabled) return
+  button.disabled=true
+  button.textContent='Signing in…'
+  $('loginError').hidden=$('loginNotice').hidden=true
+  try {
+    const started=Date.now()
+    const body=JSON.stringify({username:$('username').value.trim(),password:$('password').value})
+    $('password').value=''
+    const response=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body})
+    if (!response.ok) {
+      $('loginError').textContent=response.status===429 ? 'Too many attempts. Wait before trying again.'
+        : response.status===401 ? 'Check your username and password.' : 'Sign-in unavailable. Check the local server.'
+      $('loginError').hidden=false
+      $('password').focus()
+      return
+    }
+    const data=await response.json()
+    if (!data.token || !(data.expires_in>0)) throw new Error()
+    token=data.token
+    expiresAt=started+1000*data.expires_in
+    setTimeout(()=>leaveWorkspace('expired'),Math.max(0,expiresAt-Date.now()))
+    $('login').reset()
+    if (!await request()) return leaveWorkspace('expired')
+    showConsole()
+    $('logout').hidden=false
+    $('title').focus()
+  } catch {
+    $('loginError').textContent='Unable to sign in. Check the local server and try again.'
+    $('loginError').hidden=false
+  } finally {
+    button.disabled=false
+    button.textContent='Sign in'
+  }
 }
 const groups = {
   worker:['workers','Worker IDs'],
@@ -251,6 +357,8 @@ function showAccess() {
   if (!workspace.role) return
   $('access').dataset.role=workspace.role
   $('accessRole').textContent=reviewer?'Reviewer':'Preparer'
+  $('actor').hidden=!workspace.actor
+  $('actor').textContent=workspace.actor || ''
   $('accessGuide').textContent=reviewer
     ? 'Refresh to see submissions. Check the details, then approve or return each batch.'
     : 'Submit the checked batch to a reviewer. Refresh to see their decision before release.'
@@ -427,6 +535,7 @@ async function request(op='',body={},download=false) {
       options.body=JSON.stringify(body)
     }
     const res=await fetch('/api'+(op?'/'+op:''), options)
+    if (named && res.status===401) return leaveWorkspace('expired')
     if (res.status===401 || res.status===403) {
       fail(res.status===403 ? 'This action is unavailable for your role. Refresh the workspace.'
         : 'Access expired. Open the private launch URL printed by the server.')
@@ -442,6 +551,7 @@ async function request(op='',body={},download=false) {
       // Failed receipts also add an audit event and advance the run version.
       if (['approve','submit_review','return_review','sync','begin_payees','confirm_payees','verify_payees','practice_fix','practice_error'].includes(op) || (op==='reconcile' && res.status===400)) {
         const latest=await fetch('/api',{headers:{Authorization:headers.Authorization}})
+        if (named && latest.status===401) return leaveWorkspace('expired')
         if (latest.ok) {
           workspace=await latest.json()
           render(run?.id)
@@ -667,6 +777,7 @@ async function builderPost(path,body) {
     method:'POST', headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body: JSON.stringify(body)
   })
+  if (named && res.status===401) leaveWorkspace('expired')
   if (res.status===401 || res.status===403) {
     throw new Error('Access expired. Open the private launch URL printed by the server.')
   }
@@ -734,4 +845,4 @@ $('work').onclick=$('maps').onclick=$('workflow').onclick=$('builder').onclick=e
   $('error').hidden=true
   render(run?.id)
 }
-window.addEventListener('DOMContentLoaded',()=>request(),{once:true})
+window.addEventListener('DOMContentLoaded',startWorkspace,{once:true})

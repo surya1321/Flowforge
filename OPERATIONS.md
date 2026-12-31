@@ -2,7 +2,7 @@
 
 This is a Linux training service for one operator. It listens on the same computer only. No scheduler sends files and the service makes no real payroll connection. It does not provide a public website or guaranteed uptime.
 
-For a local exercise with two roles, run the [separate review console](REVIEW.md) directly. The supervisor below starts the default single-operator workspace. It does not distribute credentials to separate people.
+For interactive sign-in, follow the [account setup and recovery guide](ACCOUNTS.md). For a local exercise with two role links, run the [separate review console](REVIEW.md) directly. The supervisor below starts the default single-operator workspace. It does not distribute credentials to separate people.
 
 ## Start, check and stop
 

@@ -75,3 +75,17 @@ The original console let one operator prepare and approve. Add an opt-in [two-ro
 | A phone screen needed two directions of scrolling to inspect entries. | Use compact entry cards and test viewport and row widths with touch input. |
 
 The local launcher can see both credentials. Role labels in the audit do not establish personal identity. The practice service and default console still use one operator. Provider access, identity assurance and real bank verification remain open.
+
+## Named accounts and release checks · 31 December 2026
+
+Replace printed bearer links in the optional [named account mode](ACCOUNTS.md) with separate local sign-ins. Keep the existing modes available for their own workspaces. Bind account configuration to the tenant. Accept the acting account from the server session alone. Keep client payment references, passwords and tokens out of the audit.
+
+| Observation | Decision and regression |
+| --- | --- |
+| Anyone who saw the two training links could use both roles. | Print one plain URL. Require distinct enrolled credentials. Block opening the same protected tenant under a weaker mode. Check actor attribution, forged identity fields and role boundaries. |
+| Removing the account file stopped access with HTTP 400 but the previous payroll view stayed visible. | Revoke sessions and return HTTP 401 on the next authenticated request. Verify that restoring the file does not revive old sessions. |
+| The operator may sign out during a slow source or receiver response. | Recheck access before a new write. After acceptance preserve evidence even if access ends. Test zero writes before release, one after retry and one effect after logout during receipt handling. |
+| One worker can have multiple assignments in a week. | Require final coverage for each assignment. The regression holds a pending second location and a later revocation at the first location with unchanged total hours. |
+| The browser fixture initially reused a variable name for a file download and setup failed. | Use separate names for the account register and downloaded audit. Exercise both desktop and mobile sign-in. |
+
+This exercise has two fixed workspace-wide accounts. No external identity authority, bank verification or production provider was used. A local account name records the credential used. It cannot establish who was physically present.
