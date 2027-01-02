@@ -52,6 +52,8 @@ p{color:var(--slate)}
 #progress .done span{color:white;background:var(--mint)}
 #progress .current{color:var(--blue)}
 #progress .current span{background:var(--blue);color:white;box-shadow:0 0 0 4px #e8edff}
+#progress .held{color:#864600}
+#progress .held span{background:#ffefcf;color:#864600}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
 #stats{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line);padding:22px 0}
 #stats div{padding:0 20px;color:var(--slate);font-size:13px}
@@ -260,6 +262,13 @@ body:has(#signIn:not([hidden])){display:grid;place-items:center;min-height:100vh
 #logout{flex:none;min-height:42px;margin-left:auto}
 #openReview:not([hidden])+#logout{margin-left:0}
 #access p{font-size:13px;color:#384e6a}
+#reviewScope{margin-top:6px;font-size:13px}
+#reviewScope summary{cursor:pointer;font-weight:650}
+#coverageHold{margin-top:16px;padding:15px 18px;background:#fff6e7;color:#864600;border:1px solid #eec58f;border-radius:12px}
+#coverageHold p{margin-top:4px;color:#6f4924;font-size:13px}
+.assignments{display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:10px 0 0;max-height:155px;overflow:auto}
+.assignments li{padding:4px 9px;border-radius:6px;background:#fffc;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+#access>div{min-width:0}
 #openReview{margin-left:auto;flex:none;color:inherit;border-color:currentColor}
 #reviewReason{padding:10px 12px;background:#fff2da;color:#834100;font-weight:600;border-radius:8px}
 #returnReview{border-top:1px solid var(--line);margin-top:16px}

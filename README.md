@@ -11,6 +11,7 @@ Run `python server.py --practice --port 0` on Linux with Python 3.12 and open th
 | Guide | What to try |
 | --- | --- |
 | [Named accounts](ACCOUNTS.md) | Enroll a preparer and reviewer, sign in separately and verify who approved the batch |
+| [Reviewer assignments](ACCOUNTS.md#limit-review-to-specific-assignments) | Hold a whole batch when any source, department or location falls outside the reviewer’s authority |
 | [Separate review](REVIEW.md) | Try the preparer and reviewer links with `python server.py --practice --dual-review --port 0` |
 | [Payment details](PAYMENT_CHECKS.md) | Stop incorrect references, replace the client file and verify a correction |
 | [Workflow designer](WORKFLOWS.md) | Save a route and reopen a held batch on desktop or mobile |

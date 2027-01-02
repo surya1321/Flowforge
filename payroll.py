@@ -179,7 +179,9 @@ def check_receipt(artifact, receipt):
         raise Invalid(f'Receipt mismatch. Missing {len(missing)} entries starting with {missing[0]}.')
 
 
-def review_status(run):
+def review_status(run, *, covered=True):
+    if not covered and not run.get('superseded'):
+        return 'review hold'
     if run.get('review') == 'submitted':
         return 'awaiting review'
     if run.get('review') == 'returned':
@@ -219,6 +221,7 @@ class Bridge:
         require(accounts is None or (dual_review and accounts.tenant == tenant),
                 'Named access requires the matching review workspace.')
         self.accounts, self.actor, self._session = accounts, None, None
+        self.review_scope = accounts.review_scope if accounts else None
         self.role = 'preparer' if dual_review else None
         self.register_path = Path(payees).resolve() if payees else None
         if self.register_path:
@@ -278,6 +281,23 @@ class Bridge:
             return action in REVIEWER_ACTIONS or action in ('audit','receipt')
         return self.role == 'preparer' and action not in REVIEWER_ACTIONS
 
+    @property
+    def restricted_reviewer(self):
+        return self.role == 'reviewer' and self.review_scope is not None
+
+    def uncovered(self, run):
+        if self.review_scope is None:
+            return []
+        # Authorize every source assignment before considering payroll mappings.
+        require(run['rows'], 'Missing source assignments.')
+        source = run['route']['source'] if 'route' in run else '@file'
+        missing = {(row['department'], row['location']) for row in run['rows']
+                   if (source, row['department'], row['location']) not in self.review_scope}
+        return [list(pair) for pair in sorted(missing)]
+
+    def require_coverage(self, run):
+        require(not self.uncovered(run), 'Incomplete reviewer coverage. Hold the entire batch.')
+
     def record(self, run, text):
         if self.role:
             who = self.role.title() + (f' ({self.actor})' if self.actor else '')
@@ -288,6 +308,7 @@ class Bridge:
     def handoff(self, run, action, body):
         if action == 'submit_review':
             require(run['review'] in ('draft','returned'), 'This review has already been submitted.')
+            self.require_coverage(run)
             status = run['payee_check']['status']
             require((run['state']=='ready' and status=='matched') or
                     (run['state'] in ('approved','delivered') and status=='recheck'),
@@ -330,19 +351,37 @@ class Bridge:
         require(type(rid) is int and 0 < rid < 2**63, 'Invalid run ID.')
         row = c.execute('SELECT data FROM runs WHERE tenant=? AND id=?',(self.tenant,rid)).fetchone()
         require(row, 'Run unavailable.')
-        return json.loads(row[0])
+        run = json.loads(row[0])
+        if self.restricted_reviewer:
+            require(not self.uncovered(run), 'Run unavailable.')
+        return run
 
     def view(self, selected=None):
         with self.tx() as c:
             self.check_session()
-            runs = [json.loads(r[0]) for r in c.execute('SELECT data FROM runs WHERE tenant=? ORDER BY id DESC',(self.tenant,))]
-            for run in runs:
-                run['review_status'] = review_status(run)
+            runs = []
+            for data, in c.execute('SELECT data FROM runs WHERE tenant=? ORDER BY id DESC',(self.tenant,)):
+                run = json.loads(data)
+                if self.review_scope is not None:
+                    missing = self.uncovered(run)
+                    if self.restricted_reviewer and missing:
+                        continue
+                    run.update(review_covered=not missing, uncovered_assignments=missing)
+                run['review_status'] = review_status(run, covered=run.get('review_covered', True))
+                runs.append(run)
+            result = dict(tenant=self.tenant, role=self.role, actor=self.actor, demo=self.demo,
+                          selected=selected, runs=runs)
+            if self.review_scope is not None:
+                result['review_scope'] = [list(grant) for grant in sorted(self.review_scope)]
+            if self.restricted_reviewer:
+                # Only the mapped values in visible runs belong in this response.
+                if not any(r['id'] == selected for r in runs):
+                    result['selected'] = None
+                return dict(result, mapping=None, routeMappings={}, sample='')
             demo = sample().split('\r\n',1)[1]
             maps = {key:json.loads(value) for key,value in c.execute(
                 'SELECT route,mapping FROM api_mappings WHERE tenant=?',(self.tenant,))}
-            return dict(tenant=self.tenant, role=self.role, actor=self.actor, demo=self.demo, mapping=self.mapping(c), routeMappings=maps,
-                        selected=selected, runs=runs,
+            return dict(result, mapping=self.mapping(c), routeMappings=maps,
                         sample=render([[self.aliases.get(k,k) for k in SOURCE]]) + demo)
 
     def save(self, c, run):
@@ -415,6 +454,13 @@ class Bridge:
                 run['signoff'] = signoff
                 channel += 'Final source sign-off verified · ' + signoff[:12] + ' · '
             self.record(run, channel + f"Imported {len(rows)} entries · {hours} hours · {run['valid']} valid")
+            if self.review_scope is not None:
+                missing = self.uncovered(run)
+                if missing:
+                    self.record(run, f'Reviewer coverage incomplete · assignments missing for {len(missing)}'
+                                     ' department and location combinations · batch held')
+                else:
+                    self.record(run, 'Reviewer coverage verified for all source assignments')
             c.execute('INSERT INTO files VALUES (?,?,?)',(rid,'source',text))
             self.save(c,run)
             return rid
@@ -455,6 +501,7 @@ class Bridge:
                     run['approved_by'] = self.actor
                 run['review'] = 'approved'
             if self.role and action in ('deliver','api_attempt','sftp','ack','reconcile'):
+                self.require_coverage(run)
                 require(run['review']=='approved', 'This file needs independent approval.')
             if action in ('begin_payees','verify_payees'):
                 reset_review(run)
@@ -606,6 +653,7 @@ class Bridge:
         require(row,'File unavailable.')
         if kind in ('export','outbox'):
             if release and self.role:
+                self.require_coverage(run)
                 require(run.get('review')=='approved', 'This file needs independent approval.')
                 if self.accounts:
                     require(run.get('approved_by') == self.accounts.records['reviewer']['username']
@@ -624,7 +672,7 @@ class Bridge:
             run = self.load(c,rid)
             if kind == 'audit':
                 check = run.get('payee_check',{})
-                status = review_status(run)+' · '+run['hours']+' hours'
+                status = review_status(run, covered=not self.uncovered(run))+' · '+run['hours']+' hours'
                 if check:
                     status += (f"\n\nPayee checks {check['status']} · {check.get('count',0)} issue record(s)"
                                f" · {len(run['rows'])-run['valid']} time exception(s)")

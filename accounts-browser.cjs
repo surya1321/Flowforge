@@ -10,7 +10,7 @@ const os = require('node:os')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 
-async function check(browser,width) {
+async function check(browser,width,scoped=false) {
   const mobile=width===375
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'flow-signin-'))
   const roster=path.join(dir,'local.json')
@@ -22,9 +22,15 @@ async function check(browser,width) {
 import json, sys
 from accounts import enroll
 credentials = json.load(sys.stdin)
-for role, name in [('preparer', 'casey'), ('reviewer', 'robin')]:
-    enroll(sys.argv[1], 'Orchard', role, name, credentials[name])
-`,roster],{cwd:__dirname,input:JSON.stringify(passwords),timeout:20000})
+enroll(sys.argv[1], 'Orchard', 'preparer', 'casey', credentials['casey'])
+options = {}
+if credentials['scoped']:
+    options['assignments'] = [
+        ('UKG_demo','Fresh','West'), ('UKG_demo','Cold','East'),
+        ('UKG_demo','Dispatch','West'), ('UKG_demo','Dispatch','East'),
+        ('TimeDesk','Cold','East'), ('TimeDesk','Dispatch','West')]
+enroll(sys.argv[1], 'Orchard', 'reviewer', 'robin', credentials['robin'], **options)
+`,roster],{cwd:__dirname,input:JSON.stringify({...passwords,scoped}),timeout:20000})
     assert.equal(setup.status,0,'Could not enroll test accounts')
     server=spawn('python',['server.py','--practice','--accounts',roster,'--port','0','--db',path.join(dir,'test.db')],
       {cwd:__dirname,stdio:['ignore','pipe','inherit']})
@@ -105,9 +111,81 @@ for role, name in [('preparer', 'casey'), ('reviewer', 'robin')]:
     }
 
     const preparer=await open()
+    if (scoped) {
+      await login(preparer,'casey')
+      // TimeDesk uses familiar departments and sites in two unauthorized pairs.
+      await preparer.selectOption('#apiSource','TimeDesk')
+      await click(preparer,'pull')
+      await state(preparer,'review hold')
+      assert.deepEqual((await preparer.locator('#coverageHold li').allTextContents()).sort(),
+                       ['TimeDesk · Cold / West','TimeDesk · Fresh / East'])
+      await preparer.locator('#progress .held').filter({hasText:'On hold'}).waitFor()
+      await click(preparer,'practiceFix')
+      await preparer.locator('#payees[data-status=matched]').waitFor()
+      await state(preparer,'review hold')
+      for (const id of ['submitReview','approve','deliver','sync','export']) {
+        assert.ok(await preparer.locator('#'+id).isHidden())
+      }
+      await capture(preparer,'assignment-hold')
+      const reviewer=await open()
+      await login(reviewer,'robin')
+      await reviewer.locator('#welcome h2').filter({hasText:'your assignments'}).waitFor()
+      assert.equal(await reviewer.locator('#runs option, #rows tr').count(),0)
+      assert.ok(await reviewer.locator('#maps').isHidden())
+      const summary=reviewer.locator('#reviewScope summary')
+      if (mobile) await summary.tap()
+      else await summary.press('Enter')
+      await reviewer.locator('#reviewScope li').first().waitFor()
+      assert.deepEqual((await reviewer.locator('#reviewScope li').allTextContents()).sort(),
+                       ['TimeDesk · Cold / East','TimeDesk · Dispatch / West',
+                        'UKG_demo · Cold / East','UKG_demo · Dispatch / East',
+                        'UKG_demo · Dispatch / West','UKG_demo · Fresh / West'])
+      await layout(reviewer)
+      await capture(reviewer,'assignment-queue')
+
+      // A different week's fully covered batch can proceed while the hold stays intact.
+      await preparer.selectOption('#apiSource','UKG_demo')
+      await preparer.fill('#apiPeriod','2027-01-10')
+      await click(preparer,'pull')
+      await state(preparer,'payee review')
+      assert.ok(await preparer.locator('#coverageHold').isHidden())
+      await click(preparer,'practiceFix')
+      await state(preparer,'ready')
+      await click(preparer,'submitReview')
+      await state(preparer,'awaiting review')
+      await click(reviewer,'refresh')
+      await state(reviewer,'awaiting review')
+      assert.equal(await reviewer.locator('#runs option').count(),1)
+      assert.equal(await reviewer.locator('#rows tr').count(),4)
+      assert.ok((await reviewer.innerText('#rows')).includes('D10 / WH1'))
+      await click(reviewer,'approve')
+      await state(reviewer,'approved')
+      await click(preparer,'refresh')
+      await state(preparer,'approved')
+      await click(preparer,'deliver')
+      await state(preparer,'staged')
+      await click(preparer,'sync')
+      await state(preparer,'reconciled')
+      await preparer.selectOption('#runs',{index:1})
+      await state(preparer,'review hold')
+      assert.ok(await preparer.locator('#submitReview').isHidden())
+      // Even a pair granted on both APIs must be authorized separately for CSV.
+      await preparer.setInputFiles('#upload',{
+        name:'synthetic.csv',mimeType:'text/csv',
+        buffer:Buffer.from('entry,worker,day,code,department,location,hours,approved,period,signed_off\r\n'+
+                           'E1,W001,2027-01-15,Regular,Cold,East,4.00,Y,2027-01-17,Y\r\n')
+      })
+      await preparer.locator('#coverageHold li').filter({hasText:'CSV file · Cold / East'}).waitFor()
+      await state(preparer,'review hold')
+      assert.ok(await preparer.locator('#submitReview').isHidden())
+      assert.deepEqual(errors,[])
+      console.log('PASS '+width+'px · source-specific API and CSV holds, restricted queue and covered reconciliation')
+      return
+    }
     await capture(preparer,'signin')
     await login(preparer,'casey',false)
     await login(preparer,'casey')
+    assert.ok(await preparer.locator('#reviewScope').isHidden())
     await click(preparer,'pull')
     await state(preparer,'payee review')
     await click(preparer,'practiceError')
@@ -186,5 +264,6 @@ for role, name in [('preparer', 'casey'), ('reviewer', 'robin')]:
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium'})
   try {
     for (const width of [1366,375]) await check(browser,width)
+    for (const width of [1366,375]) await check(browser,width,true)
   } finally { await browser.close() }
 })().catch(err=>{console.error(String(err.stack || err).replace(/[A-Za-z0-9_-]{32,}/g,"[redacted]"));process.exitCode=1})

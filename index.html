@@ -97,6 +97,10 @@
     <div>
       <h2><span id="accessRole"></span><span id="actor" hidden></span></h2>
       <p id="accessGuide"></p>
+      <details id="reviewScope" hidden>
+        <summary></summary>
+        <ul class="assignments" aria-label="Authorized sources, departments and locations"></ul>
+      </details>
     </div>
     <button id="openReview" hidden></button>
     <button id="logout" hidden>Sign out</button>
@@ -256,6 +260,11 @@
       </svg><span></span></span>
       <button id="audit" data-icon="down">Audit log</button>
     </div>
+    <section id="coverageHold" aria-labelledby="coverageHeading" hidden>
+      <h2 id="coverageHeading">Reviewer access is missing</h2>
+      <p>These department and location pairs fall outside the reviewer's authority. Keep the batch on hold and ask the payroll administrator to verify the assignment.</p>
+      <ul class="assignments" aria-label="Source assignments outside reviewer access"></ul>
+    </section>
     <ol id="progress" aria-label="Processing steps"></ol>
     <div class="grid">
       <section class="panel records">

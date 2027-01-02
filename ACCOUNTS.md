@@ -18,6 +18,38 @@ For practice use the built-in Orchard workspace. Outside practice, give both enr
 
 The default databases are `runtime/practice-accounts.sqlite3` and `runtime/flow-accounts.sqlite3`. A named workspace pins the full roster, register and initial configuration. Starting a link-only console or the weekly command on the same tenant and database cannot authorize access. Changing settings without specifying the same database may select a different workspace.
 
+## Limit review to specific assignments
+
+Use this optional exercise in a **fresh practice database**. The default setup above keeps workspace-wide review for existing training accounts. Once the reviewer has any assignments, a batch needs an exact match for **every time entry**. A grant combines the configured time source, the department worked and the location worked. Use source codes before payroll mapping. Matching a worker, the home department, a total or a destination code cannot supply permission.
+
+Use distinct synthetic passphrases at the prompts. These commands create a separate practice roster with six permissions.
+
+```sh
+python accounts.py runtime/limited.json.local preparer casey
+python accounts.py runtime/limited.json.local reviewer robin \
+  --assignment UKG_demo Cold East \
+  --assignment UKG_demo Dispatch East \
+  --assignment UKG_demo Dispatch West \
+  --assignment UKG_demo Fresh West \
+  --assignment TimeDesk Cold East \
+  --assignment TimeDesk Dispatch West
+python server.py --practice --accounts runtime/limited.json.local --db runtime/limited.sqlite3 --port 0
+```
+
+Open the printed loopback address in two private browser profiles.
+
+1. As Casey, choose **TimeDesk** and **ADP_demo** for 3 January 2027. Import and choose **Try corrected file**. All four entries and 27.75 hours stay together. Even with matching payees, **Review hold** identifies Cold at West and Fresh at East. The audit records the hold. No submission or transfer is available.
+2. As Robin, expand **Reviewer assignments**. The held run is absent. The general mapping table, connector catalog, sample and downloads for hidden runs are unavailable.
+3. As Casey, choose **UKG_demo** and **ADP_demo** for 10 January 2027. Import, check the corrected file and submit the covered batch. Have Robin refresh, verify all four entries and approve. Casey can then stage and send to the local simulator. Check the receipt for 25.50 hours. The first week stays held.
+4. For a file exercise, use the reserved source `@file` during initial enrollment, for example `--assignment @file Cold East`. Without that grant a CSV with Cold at East stays held even when both configured APIs have the same permission.
+
+### Policy and recovery
+
+- Supply 1 to 24 distinct, case-sensitive triples on the reviewer command. A source is the API connection name or `@file`. Department and location are exact identifiers. Wildcards, partial entries, duplicate grants and assignments on a preparer are invalid. An explicitly empty or malformed assignment list makes the roster invalid. Omitting the option entirely grants workspace-wide review.
+- A restricted reviewer can inspect covered batches, including drafts and their mapped rows. A decision still requires a separate submission for the current version. The server filters the list and checks each requested run, decision, audit, receipt and release independently of the browser. HTTP 400 with `Run unavailable.` covers both absent and out-of-scope run IDs.
+- A hold preserves every row. Ask the payroll administrator to verify the source and the assignment. Never delete hours, relabel a source, split the file or switch databases to clear a hold. This local exercise has no permission migration. Keep a held batch pending until the discrepancy is resolved through an authorized process. A changed roster revokes sessions on detection. Restore the exact verified original only after investigating the change.
+- Each connection name must consistently identify a single trusted origin. All local CSV uploads share the file grant within a workspace. These checks cannot authenticate a CSV's origin, enforce job or worker restrictions, verify provider-side delegation, combine partial decisions across managers or protect against someone who controls the host. Test accounts and simulated endpoints only.
+
 ## Demonstrate the controls
 
 Use two private browser profiles on the same computer. Open the same local URL in each and sign in separately.
@@ -43,10 +75,10 @@ Use two private browser profiles on the same computer. Open the same local URL i
 
 The file holds a salted PBKDF2-HMAC-SHA256 verifier per role using 600,000 iterations. Enrollment refuses a duplicate role, case-insensitive duplicate username or the same passphrase for both roles. It uses an owner-only file and atomic replacement. Keep it inside the ignored runtime directory. Protect backups together with the corresponding database, receiver records and trusted register. Tokens expire at a fixed time and restart clears them. The server derives the role and audit actor from the session. Approval requires the submitted version from the configured preparer. The service records decisions in SQLite.
 
-Authority in this exercise covers one whole workspace. Physical control of both accounts or the host can defeat separation. The console cannot prove two independent people acted. A real deployment needs identity verification, managed provisioning and revocation, MFA, password screening, assignment-level permissions, protected audit and monitoring, encrypted transport, independent bank verification and approved provider contracts. No compliance certification is claimed.
+Review authority covers the workspace unless the reviewer has explicit source assignments. Physical control of both accounts or the host can defeat separation. The console cannot prove two independent people acted. A real deployment needs identity verification, managed provisioning and revocation, MFA, password screening, provider-backed assignment and delegation rules, protected audit and monitoring, encrypted transport, independent bank verification and approved provider contracts. No compliance certification is claimed.
 
 Named mode supports interactive file review and API staging. The weekly command, local SFTP send command and supervisor do not authenticate named users. Use separate synthetic workspaces for their [existing exercises](REVIEW.md). Never use a training mode to bypass independent approval.
 
 ## Verify
 
-Run `python -m unittest -v test_accounts test_accounts_http test_review_evidence` and, after the [clean setup](README.md#verify-from-a-clean-checkout), `node accounts-browser.cjs`. The full suite includes all four test files. Browser tests use synthetic credentials, separate Chromium contexts, keyboard input at 1366 px and touch emulation at 375 px.
+Run `python -m unittest -v test_accounts test_accounts_http test_assignment test_assignment_http test_review_evidence` and, after the [clean setup](README.md#verify-from-a-clean-checkout), `node accounts-browser.cjs`. The full suite includes the restricted and unrestricted exercises. Browser tests use synthetic credentials, separate Chromium contexts, keyboard input at 1366 px and touch emulation at 375 px.
