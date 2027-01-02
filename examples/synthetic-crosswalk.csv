@@ -1,0 +1,10 @@
+group,source,target
+workers,B01,E001
+workers,B02,E002
+codes,Base,REG
+codes,Overtime,OT
+codes,Shift,NIGHT
+departments,Receiving,D101
+departments,Packing,D102
+locations,Plant1,North
+locations,Plant2,South

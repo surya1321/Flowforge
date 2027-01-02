@@ -1,0 +1,26 @@
+{
+  "tenant": "Orchard",
+  "sources": {
+    "ClockExport": {
+      "port": 18081,
+      "path": "/attendance/v3/confirmed",
+      "auth": "bearer",
+      "token_env": "FLOWFORGE_CLOCK",
+      "account": "PlantA",
+      "adapter": "time",
+      "fields": {"worker": "ClockNumber", "hours": "WorkHours"}
+    }
+  },
+  "targets": {
+    "PayrollImport": {
+      "port": 18082,
+      "path": "/payrun/v2/input",
+      "receipt_path": "/reports/v1/accepted",
+      "auth": "key",
+      "token_env": "FLOWFORGE_PAYROLL",
+      "account": "EntityA",
+      "adapter": "batch",
+      "fields": {"employee": "StaffID", "cost_center": "Dept", "status": "result"}
+    }
+  }
+}

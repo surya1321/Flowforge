@@ -1,0 +1,133 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "ClockExport",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:18081"
+    }
+  ],
+  "security": [
+    {
+      "access": []
+    }
+  ],
+  "paths": {
+    "/attendance/v3/confirmed": {
+      "get": {
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Line"
+                      }
+                    },
+                    "next": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next",
+                    "total"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Line": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string"
+          },
+          "ClockNumber": {
+            "type": "string"
+          },
+          "day": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "department": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "WorkHours": {
+            "type": "string"
+          },
+          "approved": {
+            "type": "string"
+          },
+          "period": {
+            "type": "string"
+          },
+          "signed_off": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry",
+          "ClockNumber",
+          "day",
+          "code",
+          "department",
+          "location",
+          "WorkHours",
+          "approved",
+          "period",
+          "signed_off"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "access": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "x-flowforge-account": "PlantA"
+}

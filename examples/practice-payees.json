@@ -1,0 +1,61 @@
+{
+  "tenant": "Orchard",
+  "payees": {
+    "W001": {
+      "employee": "E1001",
+      "beneficiary": "PAY-001",
+      "bank_ref": "BANK-001",
+      "account_ref": "ACCT-001",
+      "currency": "USD"
+    },
+    "W002": {
+      "employee": "E1002",
+      "beneficiary": "PAY-002",
+      "bank_ref": "BANK-002",
+      "account_ref": "ACCT-002",
+      "currency": "USD"
+    },
+    "W003": {
+      "employee": "E1003",
+      "beneficiary": "PAY-003",
+      "bank_ref": "BANK-003",
+      "account_ref": "ACCT-003",
+      "currency": "USD"
+    },
+    "W004": {
+      "employee": "E1004",
+      "beneficiary": "PAY-004",
+      "bank_ref": "BANK-004",
+      "account_ref": "ACCT-004",
+      "currency": "USD"
+    },
+    "W005": {
+      "employee": "E1005",
+      "beneficiary": "PAY-005",
+      "bank_ref": "BANK-005",
+      "account_ref": "ACCT-005",
+      "currency": "USD"
+    },
+    "W006": {
+      "employee": "E1006",
+      "beneficiary": "PAY-006",
+      "bank_ref": "BANK-006",
+      "account_ref": "ACCT-006",
+      "currency": "USD"
+    },
+    "W007": {
+      "employee": "E1007",
+      "beneficiary": "PAY-007",
+      "bank_ref": "BANK-007",
+      "account_ref": "ACCT-007",
+      "currency": "USD"
+    },
+    "W008": {
+      "employee": "E1008",
+      "beneficiary": "PAY-008",
+      "bank_ref": "BANK-008",
+      "account_ref": "ACCT-008",
+      "currency": "USD"
+    }
+  }
+}

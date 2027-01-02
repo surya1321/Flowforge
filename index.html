@@ -1,55 +1,348 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Issue handoff · FlowForge</title>
-<link rel="stylesheet" href="/style.css">
-<script defer src="/app.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Payroll integrations · FlowForge</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/workflow.css">
+  <script defer src="/app.js"></script>
+  <script defer src="/payments.js"></script>
+  <script defer src="/workflow.js"></script>
 </head>
 <body>
-<header>
- <div class="wrap bar">
-  <strong class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#5747de"/><path d="M7 8H26L22 13H7ZM7 16H20L16 21H12V25H7Z" fill="#fff"/></svg>FlowForge</strong>
-  <span class="mode">Local simulator</span>
- </div>
-</header>
-<main class="wrap">
- <div class="intro">
-  <div><h1>Issue handoff</h1><p>Review routing and track delivery. All provider activity stays local.</p></div>
-  <button id="demo" class="primary"><span aria-hidden="true">＋</span> Create demo issue</button>
- </div>
- <p role="alert" id="error" hidden></p>
- <ol class="flow" aria-label="Workflow">
-  <li><b class="hub" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg></b><div>GitHub<small>Issue opened</small></div></li>
-  <li><b class="route" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 3Q10 12 2 13Q10 14 10 22Q11 14 19 13Q11 12 10 3ZM19 2V8M16 5H22"/></svg></b><div>AI routing<small>Human approval</small></div></li>
-  <li><b class="jira" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2L22 12L12 22L2 12Z M12 8L16 12L12 16L8 12Z" fill-rule="evenodd" fill="currentColor"/></svg></b><div>Jira<small>Create ticket</small></div></li>
-  <li><b class="slack" aria-hidden="true"><svg viewBox="0 0 24 24" stroke-width="4"><path stroke="#db2864" d="M5 15V19M10 15V21"/><path stroke="#e89927" d="M15 19H19M15 14H21"/><path stroke="#169b74" d="M19 9V5M14 9V3"/><path stroke="#22b7df" d="M9 5H5M9 10H3"/></svg></b><div>Slack<small>Notify team</small></div></li>
- </ol>
- <div class="layout">
-  <aside class="card">
-   <div class="bar head"><h2>Runs <span id="count"></span></h2><button id="refresh">Refresh</button></div>
-   <div id="runs"></div>
-  </aside>
-  <section class="card">
-   <div id="empty"><span aria-hidden="true">↗</span><h2>Test a handoff</h2><p>Create a demo issue, review the suggested team and try a delivery failure to see how retries work.</p></div>
-   <div id="detail" hidden>
-    <div class="bar head"><strong id="number"></strong><span id="state" role="status"></span></div>
-    <div class="body">
-     <h2 id="title"></h2>
-     <p id="summary"></p>
-     <div id="review">
-      <label for="team">Assign to</label>
-      <select id="team"><option>Platform</option><option>Frontend</option><option>Billing</option></select>
-      <label class="check"><input id="fail" type="checkbox">Simulate a Slack outage after Jira succeeds</label>
-      <div class="actions"><button id="approve" class="primary">Approve &amp; send</button><button id="reject">Reject</button></div>
-     </div>
-     <p id="hint"></p>
-     <button id="retry" class="primary">Retry Slack</button>
-     <button id="sync" class="primary">Sync status</button>
+<noscript>Please enable JavaScript to run the payroll sandbox.</noscript>
+<p id="boot" class="wrap" role="status">Checking workspace access…</p>
+<section id="signIn" class="panel" role="main" aria-labelledby="loginTitle" hidden>
+  <div class="loginBrand">
+    <strong class="logo">
+      <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#284acc"/>
+        <path d="M8 8h22l-5 6H8Z" fill="white"/>
+        <path d="M8 17h15l-5 6H8Z" fill="#88eddb"/>
+        <path d="M8 26h8l-5 5H8Z" fill="white"/>
+      </svg>FlowForge
+    </strong>
+    <svg class="handoff" viewBox="0 0 320 146" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M73 50h87v46h88" stroke="#8ba4eb" stroke-width="3"/>
+      <g fill="#fff" stroke="#bdcdf5" stroke-width="1.5">
+        <rect x="9" y="10" width="94" height="79" rx="13"/>
+        <rect x="217" y="57" width="94" height="79" rx="13"/>
+      </g>
+      <g stroke-width="5">
+        <path d="M26 31h28" stroke="#294bcc"/>
+        <path d="M26 50h60M26 68h43M234 97h60M234 115h43" stroke="#d5e0fa"/>
+        <path d="M234 78h28" stroke="#067363"/>
+      </g>
+      <circle cx="160" cy="73" r="27" fill="#294bcc"/>
+      <path d="M160 59l12 5v8c0 8-6 12-12 15-6-3-12-7-12-15v-8zM155 73l4 4 6-7" stroke="white" stroke-width="2"/>
+      <circle cx="296" cy="59" r="15" fill="#067363"/>
+      <path d="M290 59l4 4 8-8" stroke="white" stroke-width="2.5"/>
+    </svg>
+    <div>
+      <h2>Time to payroll</h2>
+      <p>One account prepares the batch. A separate reviewer checks it before release.</p>
     </div>
-    <div class="audit"><h3>Activity log</h3><ol id="history"></ol></div>
-   </div>
+  </div>
+  <form id="login" method="post">
+    <span class="eyebrow">Local payroll workspace</span>
+    <h1 id="loginTitle">Sign in</h1>
+    <p id="loginNotice" role="status" hidden></p>
+    <label for="username">Username</label>
+    <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <p id="loginError" role="alert" hidden></p>
+    <button id="loginButton" type="submit" class="primary">Sign in</button>
+    <p class="sessionNote">Synthetic data only. Reloading this page signs you out.</p>
+  </form>
+</section>
+<header id="workspaceHeader" hidden>
+  <div class="wrap header">
+    <strong class="logo">
+      <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#284acc"/>
+        <path d="M8 8h22l-5 6H8Z" fill="white"/>
+        <path d="M8 17h15l-5 6H8Z" fill="#88eddb"/>
+        <path d="M8 26h8l-5 5H8Z" fill="white"/>
+      </svg>FlowForge
+    </strong>
+    <nav aria-label="Workspace">
+      <button id="work" aria-pressed="true">Payroll runs</button>
+      <button id="maps" aria-pressed="false">Mappings</button>
+      <button id="builder" aria-pressed="false">Connector builder</button>
+      <button id="workflow" aria-pressed="false">Workflows</button>
+    </nav>
+    <span class="tenant"><span class="dot"></span><b id="tenant">Local</b><span>Sandbox</span></span>
+  </div>
+</header>
+<main id="workspaceBody" class="wrap" hidden>
+  <div id="error" role="alert" hidden></div>
+  <span role="status" id="notice"></span>
+  <div class="topbar">
+    <div><div class="eyebrow">Integrations &nbsp; / &nbsp; Time &amp; attendance</div><h1 id="title" tabindex="-1">Time to payroll</h1></div>
+    <div class="actions" id="payrollActions">
+      <button id="refresh" title="Refresh workspace" aria-label="Refresh workspace" data-icon="refresh"></button>
+      <button id="sample" data-icon="down">Sample CSV</button>
+      <button id="import" class="primary" data-icon="up">Import CSV</button>
+      <input hidden id="upload" type="file" accept=".csv,text/csv" aria-label="Timesheet CSV">
+    </div>
+  </div>
+  <section id="access" class="panel" aria-labelledby="accessRole" hidden>
+    <svg aria-hidden="true" width="31" height="31" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 2 3.5 5v6c0 5 3.5 9 8.5 11 5-2 8.5-6 8.5-11V5L12 2Z"/>
+      <path d="m8.5 12 2.5 2.5 4.5-5"/>
+    </svg>
+    <div>
+      <h2><span id="accessRole"></span><span id="actor" hidden></span></h2>
+      <p id="accessGuide"></p>
+    </div>
+    <button id="openReview" hidden></button>
+    <button id="logout" hidden>Sign out</button>
   </section>
- </div>
+  <div id="designer" hidden>
+    <p id="flowUnavailable" class="panel" hidden>Workflows need registered local APIs. Start the console with <code>--api-lab</code> to try four sample routes, or use <code>--connectors</code> with your reviewed registry.</p>
+    <div id="flowEditor" hidden>
+      <section class="panel flowLibrary" aria-label="Connector library">
+        <h2>Connectors</h2>
+        <p>Drag to the matching slot, or select a connector to add it.</p>
+        <h3>Time sources</h3>
+        <div id="flowSources"></div>
+        <h3>Payroll destinations</h3>
+        <div id="flowTargets"></div>
+      </section>
+      <section class="panel flowBoard" aria-labelledby="flowHeading">
+        <div class="flowBar">
+          <div><h2 id="flowHeading">Weekly payroll</h2><p>Local APIs · Synthetic data only</p></div>
+          <select id="flowSaved" aria-label="Load a saved workflow"><option value="">Saved workflows</option></select>
+          <button id="flowDelete" hidden>Forget</button>
+          <button id="flowSave" disabled>Save workflow</button>
+        </div>
+        <div class="flowCanvas">
+          <ol id="flowSteps" aria-label="Workflow sequence">
+            <li id="flowFrom" class="flowDrop"></li>
+            <li id="flowMap"></li>
+            <li id="flowReview"></li>
+            <li id="flowTo" class="flowDrop"></li>
+            <li id="flowVerify"></li>
+          </ol>
+          <p id="flowHint" role="status"></p>
+        </div>
+        <form class="flowBar" id="flowStart">
+          <div><label for="flowWeek">Week ending</label><input id="flowWeek" type="date" required></div>
+          <p id="flowAction"></p>
+          <button class="primary" id="flowImport" disabled>Import for review</button>
+        </form>
+      </section>
+    </div>
+  </div>
+  <div id="studio" hidden>
+    <div class="studioTop">
+      <section class="panel contracts" aria-labelledby="contractTitle">
+        <div class="studioHeading">
+          <h2 id="contractTitle">Import API specifications</h2>
+          <button id="builderExample">Load example</button>
+        </div>
+        <p>Choose two OpenAPI 3 JSON files to suggest field mappings. Use synthetic data only and remove secrets first.</p>
+        <div class="filePair">
+          <label>
+            <span class="eyebrow">Source · Time</span>
+            <b id="sourceFile">Select source JSON</b>
+            <input id="specSource" type="file" accept=".json,application/json" aria-label="Source OpenAPI specification">
+          </label>
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M3 12h18m-7-7 7 7-7 7"/>
+          </svg>
+          <label>
+            <span class="eyebrow">Destination · Payroll</span>
+            <b id="targetFile">Select destination JSON</b>
+            <input id="specTarget" type="file" accept=".json,application/json" aria-label="Destination OpenAPI specification">
+          </label>
+        </div>
+        <div class="studioHeading">
+          <button id="design" class="primary" disabled>Analyze files</button>
+          <small id="designStatus" role="status">Local analysis only · No endpoint calls</small>
+        </div>
+      </section>
+      <section class="panel labProof" aria-labelledby="labTitle">
+        <div class="studioHeading">
+          <h2 id="labTitle">Unattended lab</h2>
+          <span class="tag">Synthetic only</span>
+        </div>
+        <p>Test four built-in API pairs in isolation. This check uses its own sample data and leaves your uploads and payroll runs untouched.</p>
+        <div class="studioHeading">
+          <button id="prove">Run lab checks</button>
+          <b id="proofSummary" role="status"></b>
+        </div>
+        <ul id="proofCases" hidden></ul>
+      </section>
+    </div>
+    <section id="specReview" aria-labelledby="reviewTitle" hidden>
+      <div class="studioHeading">
+        <h2 id="reviewTitle">Review field mappings</h2>
+        <button id="recheck" hidden>Validate changes</button>
+      </div>
+      <p>Check each field against the API specification, including units and approval flags. Changing a selection requires another validation.</p>
+      <ul id="designIssues" role="alert" hidden></ul>
+      <div class="fieldPair">
+        <section class="panel" id="source-fields" aria-label="Time API field mappings"></section>
+        <section class="panel" id="target-fields" aria-label="Payroll API field mappings"></section>
+      </div>
+      <div class="panel studioHeading registry">
+        <div>
+          <label><input type="checkbox" id="reviewed" disabled> I reviewed both endpoints and every mapping.</label>
+          <p>Downloading saves a local JSON configuration. It does not enable a connection or approve payroll.</p>
+        </div>
+        <button class="primary" id="downloadRegistry" data-icon="down" disabled>Download registry</button>
+      </div>
+    </section>
+  </div>
+  <p id="apiHint" hidden>To try local API connections, launch the console with <code>python server.py --api-lab --port 0</code>.</p>
+  <form id="apiRoute" class="panel" aria-labelledby="routeTitle" hidden>
+    <div class="routeHeading">
+      <h2 id="routeTitle">Import from an API</h2>
+      <span class="tag" id="apiMode"></span>
+    </div>
+    <div class="routeFields">
+      <div class="endpoint">
+        <label for="apiSource">Source system</label>
+        <select id="apiSource" required aria-describedby="sourceDetail"></select>
+        <div class="endpointDetail" id="sourceDetail"></div>
+      </div>
+      <svg width="38" height="32" viewBox="0 0 38 32" class="routeArrow" aria-hidden="true">
+        <path d="M0 16h35m-7-7 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="endpoint">
+        <label for="apiTarget">Destination system</label>
+        <select id="apiTarget" required aria-describedby="targetDetail"></select>
+        <div class="endpointDetail" id="targetDetail"></div>
+      </div>
+      <div class="routeDate">
+        <label for="apiPeriod">Week ending</label>
+        <input type="date" id="apiPeriod" required value="2027-01-03">
+      </div>
+      <button type="submit" class="primary" id="pull" data-icon="down">Import hours</button>
+    </div>
+    <p id="routeHelp"></p>
+  </form>
+  <div id="welcome" class="panel" hidden>
+    <div>
+      <span class="tag">Guided example</span>
+      <h2>From approved hours to a balanced payroll file.</h2>
+      <p>Walk through a synthetic batch. Fix a missing earning code, approve the export and verify the destination receipt.</p>
+    </div>
+    <svg class="example" viewBox="0 0 400 258" aria-hidden="true">
+      <defs>
+        <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="1.2" fill="#bbcaed"/></pattern>
+      </defs>
+      <rect width="400" height="258" fill="url(#dots)"/>
+      <path d="M75 78H195V185H305" stroke="#91aaff" fill="none" stroke-width="4" stroke-linejoin="round"/>
+      <g fill="white" stroke="#8ea8fd" stroke-width="2">
+        <rect x="22" y="18" width="126" height="145" rx="12"/><rect x="244" y="101" width="132" height="142" rx="12"/>
+      </g>
+      <path d="M40 43h62M40 80h89M40 103h89M40 126h89M262 146h95M262 169h95M262 192h95M262 215h63" stroke="#c9d6fd" stroke-width="8" stroke-linecap="round"/>
+      <path d="M41 43h61M263 121h42" stroke="#294ecf" stroke-width="8" stroke-linecap="round"/>
+      <circle cx="195" cy="129" r="32" fill="#294ecf"/>
+      <path d="M180 123h28l-8 -8M210 135h-28l8 8" fill="none" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="349" cy="105" r="23" fill="#037563"/><path d="M340 105l6 6 13 -14" stroke="white" fill="none" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <div id="session" hidden>
+    <div class="runbar">
+      <select id="runs" aria-label="Run history"></select><b id="state"></b>
+      <span id="activeRoute" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" stroke="currentColor" stroke-width="2" fill="none">
+        <rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>
+      </svg><span></span></span>
+      <button id="audit" data-icon="down">Audit log</button>
+    </div>
+    <ol id="progress" aria-label="Processing steps"></ol>
+    <div class="grid">
+      <section class="panel records">
+        <div id="stats"></div>
+        <div class="tablebar">
+          <h2>Time entries</h2>
+          <input type="search" id="search" placeholder="Search entries" aria-label="Search time entries">
+          <select id="filter" aria-label="Filter time entries"><option value="all">All rows</option><option value="exceptions">Exceptions</option><option value="valid">Valid only</option></select>
+        </div>
+        <div class="scroll" tabindex="0" aria-label="Entry details">
+          <table>
+            <thead><tr><th>Entry</th><th>Worker</th><th>Work date</th><th>Earning</th><th>Hours</th><th>Status</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </section>
+      <aside>
+        <section class="panel review">
+          <div id="step" tabindex="-1"></div>
+          <small id="sourceCheck" hidden>Final source sign-off checked at import</small>
+          <p id="reviewReason" hidden></p>
+          <form id="mapping" hidden>
+            <label for="source">Unmapped value</label>
+            <select id="source"></select>
+            <label for="target">Payroll code</label>
+            <input required id="target" autocomplete="off" maxlength="40" placeholder="Enter destination value">
+            <small id="suggestion"></small>
+            <button id="map" type="submit" class="primary">Save mapping</button>
+          </form>
+          <details id="edit">
+            <summary>Correct a mapping</summary>
+            <form id="correction">
+              <label for="existing">Current mapping</label>
+              <select id="existing"></select>
+              <label for="replacement">New payroll value</label>
+              <input required id="replacement" autocomplete="off" maxlength="40">
+              <small id="correctionScope"></small>
+              <button id="correct" type="submit">Apply correction</button>
+            </form>
+          </details>
+          <button id="restore" hidden>Restore draft</button>
+          <section id="payees" aria-labelledby="payeeTitle" hidden>
+            <h3 id="payeeTitle"></h3>
+            <p id="payeeAdvice"></p>
+            <ul id="payeeIssues" role="status"></ul>
+            <button id="pausePayees" hidden>Pause for changed instructions</button>
+            <button id="confirmPayees" hidden>Reconfirm original payees</button>
+            <div id="payeeActions">
+              <div id="practiceButtons">
+                <button id="practiceError">Try wrong account</button>
+                <button id="practiceFix">Try corrected file</button>
+              </div>
+              <button id="choosePayees">Check client CSV</button>
+              <input id="payeeFile" type="file" accept=".csv,text/csv" hidden aria-label="Client reference file">
+            </div>
+          </section>
+          <button id="submitReview" class="primary" hidden>Submit for review</button>
+          <button id="approve" class="primary" hidden>Approve payroll file</button>
+          <form id="returnReview" hidden>
+            <label for="returnReason">Reason for return</label>
+            <select id="returnReason" required>
+              <option value="">Select a reason</option>
+              <option value="hours">Check hours</option>
+              <option value="mapping">Check mappings</option>
+              <option value="payees">Check payee details</option>
+              <option value="signoff">Check source sign-off</option>
+            </select>
+            <button id="returnToPreparer" type="submit">Return to preparer</button>
+          </form>
+          <button id="deliver" class="primary" hidden>Stage in local outbox</button>
+          <button id="sync" class="primary" hidden>Send and verify</button>
+          <button id="ack" class="primary" hidden>Simulate acceptance</button>
+          <button id="match" data-icon="up" hidden>Import receipt</button>
+          <input hidden id="receiptFile" type="file" accept=".csv,text/csv" aria-label="Receipt CSV">
+          <button id="export" data-icon="down" hidden>Payroll CSV</button>
+          <button id="receipt" data-icon="down" hidden>Receipt CSV</button>
+        </section>
+        <section class="panel activity"><h2>Activity</h2><ol id="history"></ol></section>
+      </aside>
+    </div>
+  </div>
+  <div id="crosswalk" hidden>
+    <h2 id="mappingScope"></h2>
+    <p id="mappingHelp"></p>
+    <div id="groups"></div>
+  </div>
+  <footer><span>Synthetic data only · No live payroll connection</span><button id="demo" hidden>Load demo batch</button></footer>
 </main>
-</body></html>
+</body>
+</html>
