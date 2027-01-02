@@ -143,8 +143,8 @@ class RouteTests(unittest.TestCase):
         original = connectors.request
         writes = []
 
-        def lose_reply(endpoint, method, path, body=None, key=None):
-            response = original(endpoint, method, path, body, key)
+        def lose_reply(endpoint, method, path, *args):
+            response = original(endpoint, method, path, *args)
             if method == 'POST':
                 self.assertEqual(response[0], 202)
                 writes.append(path)
@@ -195,8 +195,8 @@ class RouteTests(unittest.TestCase):
         store = Bridge(self.db)
         original = connectors.request
 
-        def corrupt(endpoint, method, path, body=None, key=None):
-            status, data = original(endpoint, method, path, body, key)
+        def corrupt(endpoint, method, path, *args):
+            status, data = original(endpoint, method, path, *args)
             if method == 'GET' and status == 200:
                 data['earnings'][0]['person'] = 'Different'
             return status, data
@@ -222,8 +222,8 @@ class RouteTests(unittest.TestCase):
         store = Bridge(self.db)
         original = connectors.request
 
-        def revoke(endpoint, method, path, body=None, key=None):
-            status, data = original(endpoint, method, path, body, key)
+        def revoke(endpoint, method, path, body=None, key=None, before_write=None):
+            status, data = original(endpoint, method, path, body, key, before_write)
             if endpoint['adapter'] == 'shifts':
                 data['results'][0]['signed'] = False
             return status, data

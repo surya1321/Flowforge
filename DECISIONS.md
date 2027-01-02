@@ -89,3 +89,7 @@ Replace printed bearer links in the optional [named account mode](ACCOUNTS.md) w
 | The browser fixture initially reused a variable name for a file download and setup failed. | Use separate names for the account register and downloaded audit. Exercise both desktop and mobile sign-in. |
 
 This exercise has two fixed workspace-wide accounts. No external identity authority, bank verification or production provider was used. A local account name records the credential used. It cannot establish who was physically present.
+
+## Recheck authorization after token renewal · 2 January 2027
+
+A release could pass its final local checks, wait for a destination access token and then write after the preparer signed out. A synthetic test reproduced one undesired receiver batch. Run the source, sign-off, session, payee and locked-file checks after acquiring the destination token and before dispatch. The regression requires zero receiver writes during logout and exactly one after fresh sign-in and retry. Existing receipts still reconcile without another write. The final check cannot recall an in-flight request.

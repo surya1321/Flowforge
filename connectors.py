@@ -80,7 +80,7 @@ def strings(row, fields):
     return [row[k] for k in fields]
 
 
-def request(endpoint, method, path, body=None, key=None):
+def request(endpoint, method, path, body=None, key=None, before_write=None):
     """Never follow redirects, proxy environment settings or links supplied by a provider."""
     renewable = endpoint['auth'] == 'oauth2'
     # The shift search POST is a documented read in this synthetic contract.
@@ -90,6 +90,9 @@ def request(endpoint, method, path, body=None, key=None):
     while True:
         credential = endpoint['token']
         token = credential.get() if renewable else credential
+        if before_write is not None:
+            # Obtaining a replacement credential may have taken seconds.
+            before_write()
         status, data, retry = _attempt(endpoint, method, path, body, key, token)
         if status == 401 and renewable:
             credential.reject(token)
@@ -355,20 +358,24 @@ class Routes:
             status, data = request(dst,'GET',lookup)
             if status == 404:
                 require(not accepted, 'Previously acknowledged batch is missing. Inspect the receiver.')
-                fresh, _ = read_source(fetch_source(src,run['period'],bridge.aliases),bridge.aliases)
-                def canonical(rows):
-                    return sorted([r[field] for field in SOURCE] for r in rows)
-                require(canonical(fresh) == canonical(run['rows']),
-                        'Source time or sign-off changed after review. Delivery held.')
-                if src.get('signoff_path'):
-                    require(verify_signoff(src,run['period'],fresh)==run.get('signoff'),
-                            'Source sign-off revision changed after review. Delivery held.')
-                # A register may have changed while waiting for the source or receipt.
-                if bridge.register_path:
-                    artifact = bridge.download(rid,'outbox')
+
+                def verify_release():
+                    fresh, _ = read_source(fetch_source(src,run['period'],bridge.aliases),bridge.aliases)
+                    def canonical(rows):
+                        return sorted([r[field] for field in SOURCE] for r in rows)
+                    require(canonical(fresh) == canonical(run['rows']),
+                            'Source time or sign-off changed after review. Delivery held.')
+                    if src.get('signoff_path'):
+                        require(verify_signoff(src,run['period'],fresh)==run.get('signoff'),
+                                'Source sign-off revision changed after review. Delivery held.')
+                    # Recheck session, approval, payees and the locked bytes after
+                    # all blocking credential, receipt and source reads.
+                    require(bridge.download(rid,'outbox') == artifact,
+                            'Staged export changed. Delivery held.')
+
                 method = METHODS[dst['adapter']]
                 status, ack = request(dst,method,path if method == 'PUT' else dst['path'],
-                                      payload(dst,artifact),run['batch'])
+                                      payload(dst,artifact),run['batch'],verify_release)
                 expect(status,(200,201,202))
                 accepted = True
                 require(isinstance(ack,dict) and ack.get('reference') == run['batch'],

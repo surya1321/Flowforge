@@ -117,6 +117,31 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(count_batches(self.ledger),1)
         self.assertEqual(self.current()['state'],'reconciled')
 
+    def test_logout_during_destination_renewal_prevents_release(self):
+        self.prepare()
+        client = self.routes.endpoints['targets']['ADP_demo']['token']
+        # Initial receipt lookup gets a token. Expire it before the write
+        # and sign out while the replacement grant is being fetched.
+        grant = client._grant
+        issued = []
+        def delayed_grant():
+            if issued:
+                self.accounts.resolve(self.auth, logout=True)
+            issued.append(True)
+            return grant()
+
+        with patch.object(client, '_grant', side_effect=delayed_grant), \
+             patch('oauth_client.monotonic', side_effect=[10,10,10000,10000,10001,10001,10002,10002]):
+            with self.assertRaises(SessionEnded):
+                self.routes.sync(self.preparer,self.rid,self.current()['version'])
+        self.assertEqual(len(issued),2)
+        self.assertEqual(count_batches(self.ledger),0)
+        self.assertIn('API held', self.current()['events'][-1]['text'])
+        fresh = self.base.signed_in('Bearer ' + self.accounts.login('casey',self.prep)['token'])
+        self.routes.sync(fresh,self.rid,self.current()['version'])
+        self.assertEqual(count_batches(self.ledger),1)
+        self.assertEqual(self.current()['state'],'reconciled')
+
     def test_logout_after_accepted_write_keeps_receipt(self):
         self.prepare()
         def delayed(*args):
