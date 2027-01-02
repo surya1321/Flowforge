@@ -93,3 +93,17 @@ This exercise has two fixed workspace-wide accounts. No external identity author
 ## Recheck authorization after token renewal · 2 January 2027
 
 A release could pass its final local checks, wait for a destination access token and then write after the preparer signed out. A synthetic test reproduced one undesired receiver batch. Run the source, sign-off, session, payee and locked-file checks after acquiring the destination token and before dispatch. The regression requires zero receiver writes during logout and exactly one after fresh sign-in and retry. Existing receipts still reconcile without another write. The final check cannot recall an in-flight request.
+
+## Restrict reviewer authority by source assignment · 2 January 2027
+
+A batch may span several sites and multiple entries for one person. Compare every original entry to the named reviewer's exact source, department and location. Check before handoff, when resolving a reviewer request, and before releasing a file. Preserve all rows on a hold. Hide uncovered runs and workspace-wide mapping data from a restricted reviewer. Keep existing unscoped training rosters compatible.
+
+| Observation during verification | Decision and regression |
+| --- | --- |
+| A department and location were individually familiar while their combination was unauthorized. | Evaluate exact combinations across all pages. Missing combinations hold the batch even with matched payees or a corrected target mapping. |
+| A department and location check alone let the same values through a different input channel. | Include the named time source in every permission. A file import needs an explicit file grant. Reject source overrides on submission. |
+| A partial implementation filtered runs but returned the connector catalog to a limited account. | Withhold the catalog, global mappings and sample content. Verify both the API snapshot and direct run requests. |
+| A held run still reported ready in its summary after payees matched. | Report a review hold in the API, audit and browser. Keep time validation results separate from reviewer authorization. |
+| An assignment changed after staging. | Recheck the pinned roster. The local receiver sees zero writes until the exact original roster is restored and the preparer signs in again. A repeated request cannot duplicate the reconciled batch. |
+
+See [the scoped practice walkthrough](ACCOUNTS.md#limit-review-to-specific-assignments) for the sample and remaining limits.

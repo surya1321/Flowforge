@@ -41,6 +41,21 @@ def _unique(items):
     return dict(items)
 
 
+def _assignments(grants):
+    """Scope exact assignments to the named API source or the file importer."""
+    # Leave room for two accounts even with maximum-length codes in the 4 KiB roster.
+    require(isinstance(grants, list) and 1 <= len(grants) <= 24,
+            'Use one to 24 reviewer assignments.')
+    result = set()
+    for grant in grants:
+        require(isinstance(grant, (list, tuple)) and len(grant) == 3
+                and (grant[0] == '@file' or identifier(grant[0]))
+                and identifier(grant[1]) and identifier(grant[2]), 'Invalid source assignment.')
+        require(tuple(grant) not in result, 'Duplicate source assignment.')
+        result.add(tuple(grant))
+    return sorted(result)
+
+
 def _read(path, tenant):
     # No symlinks, pipes, shared files, extra fields or executable input.
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -57,8 +72,12 @@ def _read(path, tenant):
             'Check the workspace and account format.')
     records = data['accounts']
     require(isinstance(records, dict) and set(records) <= set(ROLES), 'Invalid roles.')
-    for record in records.values():
-        require(isinstance(record, dict) and set(record) == {'username','salt','verifier'}
+    for role, record in records.items():
+        fields = {'username','salt','verifier'}
+        if role == 'reviewer' and isinstance(record, dict) and 'assignments' in record:
+            _assignments(record['assignments'])
+            fields.add('assignments')
+        require(isinstance(record, dict) and set(record) == fields
                 and identifier(record['username'])
                 and isinstance(record['salt'], str) and re.fullmatch('[0-9a-f]{32}',record['salt'])
                 and isinstance(record['verifier'], str) and re.fullmatch('[0-9a-f]{64}',record['verifier']),
@@ -69,10 +88,13 @@ def _read(path, tenant):
     return records, digest(raw)
 
 
-def enroll(path, tenant, role, username, password):
+def enroll(path, tenant, role, username, password, *, assignments=None):
     """Provision one fixed role offline. Never print a password or pass it via argv."""
     path = Path(path)
     require(identifier(tenant) and identifier(username) and role in ROLES, 'Invalid tenant, username or role.')
+    if assignments is not None:
+        require(role == 'reviewer', 'Only a reviewer can have assignments.')
+        assignments = _assignments(assignments)
     secret = _password(password)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Serialize the read/replace pair even when the account file is new.
@@ -90,6 +112,8 @@ def enroll(path, tenant, role, username, password):
                     'Use separate usernames and passphrases for the two roles.')
         salt = secrets.token_hex(16)
         records[role] = dict(username=username, salt=salt, verifier=_derive(secret, salt))
+        if assignments is not None:
+            records[role]['assignments'] = assignments
         data = dict(tenant=tenant, format=FORMAT, accounts=records)
         with NamedTemporaryFile(dir=path.parent, mode='w', delete_on_close=False) as file:
             json.dump(data, file, sort_keys=True)
@@ -111,6 +135,8 @@ class Accounts:
         self.path, self.tenant = Path(path), tenant
         self.records, self.pin = _read(self.path, tenant)
         require(set(self.records) == set(ROLES), 'Enroll both preparer and reviewer before starting.')
+        grants = self.records['reviewer'].get('assignments')
+        self.review_scope = None if grants is None else frozenset(map(tuple, grants))
         self.lock = Lock()
         self.sessions = {}
         self.failures = []
@@ -171,6 +197,9 @@ def main():
     parser.add_argument('role', choices=ROLES)
     parser.add_argument('username')
     parser.add_argument('--tenant', default='Orchard')
+    parser.add_argument('--assignment', action='append', nargs=3,
+                        metavar=('SOURCE', 'DEPARTMENT', 'LOCATION'),
+                        help='Use an API source name or @file. Repeat for each permitted assignment.')
     args = parser.parse_args()
     try:
         pause = Path('runtime/PAUSE')
@@ -178,7 +207,7 @@ def main():
         require(sys.stdin.isatty(), 'Enter the passphrase from a private terminal.')
         first = getpass('New passphrase (15 to 128 characters): ')
         require(first == getpass('Repeat passphrase: '), 'Passphrases did not match.')
-        enroll(args.path, args.tenant, args.role, args.username, first)
+        enroll(args.path, args.tenant, args.role, args.username, first, assignments=args.assignment)
         print('Enrolled the ' + args.role + ' account.')
     except Invalid as exc:
         raise SystemExit(str(exc)) from None

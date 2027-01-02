@@ -56,7 +56,8 @@ class Console(BaseHTTPRequestHandler):
         routes = self.server.routes
 
         def snapshot(rid=None):
-            return dict(bridge.view(rid), practice=self.server.practice, connectors=routes.describe() if routes else None)
+            connectors = routes.describe() if routes and not bridge.restricted_reviewer else None
+            return dict(bridge.view(rid), practice=self.server.practice, connectors=connectors)
 
         host = f'127.0.0.1:{self.server.server_port}'
         if self.headers.get('Host') != host or self.headers.get('Origin', 'http://'+host) != 'http://'+host:

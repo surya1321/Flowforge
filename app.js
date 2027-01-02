@@ -266,8 +266,9 @@ function showRun() {
   ;['Imported','Mapped','Approved','Staged','Reconciled'].forEach((label,i)=>{
     const done = i<=stage
     const current = !run.superseded && i===stage+1
-    const li = node('li',current ? ['Import','Validate','Approve','Stage','Reconcile'][i] : label,
-                    done?'done':current?'current':'')
+    const held = current && reviewHeld(run)
+    if (current) label=held?'On hold':['Import','Validate','Approve','Stage','Reconcile'][i]
+    const li = node('li',label,held?'held':done?'done':current?'current':'')
     li.prepend(node('span',done?'✓':i+1))
     $('progress').append(li)
   })
@@ -348,6 +349,15 @@ function showRun() {
   showTable()
 }
 
+function assignmentList(id, assignments) {
+  $(id).querySelector('ul').replaceChildren(...assignments.map(([source,department,location]) =>
+    node('li',(source==='@file'?'CSV file':source)+' · '+department+' / '+location)))
+}
+
+function reviewHeld(item) {
+  return !!workspace.review_scope && !item.superseded && item.review_covered!==true
+}
+
 // A role comes only from the authenticated server snapshot. The two links
 // never appear together here. API authorization remains server-side.
 function showAccess() {
@@ -359,9 +369,20 @@ function showAccess() {
   $('accessRole').textContent=reviewer?'Reviewer':'Preparer'
   $('actor').hidden=!workspace.actor
   $('actor').textContent=workspace.actor || ''
-  $('accessGuide').textContent=reviewer
-    ? 'Refresh to see submissions. Check the details, then approve or return each batch.'
-    : 'Submit the checked batch to a reviewer. Refresh to see their decision before release.'
+  const scope=workspace.review_scope
+  $('maps').hidden=reviewer && !!scope
+  $('reviewScope').hidden=!scope
+  if (scope) {
+    $('reviewScope').querySelector('summary').textContent='Reviewer assignments · '+scope.length
+    assignmentList('reviewScope',scope)
+    $('accessGuide').textContent=reviewer
+      ? 'You see a batch only when every entry matches your assigned source, department and location.'
+      : 'Before you submit, the reviewer must cover every department and location for this source.'
+  } else {
+    $('accessGuide').textContent=reviewer
+      ? 'Refresh to see submissions. Check the details, then approve or return each batch.'
+      : 'Submit the checked batch to a reviewer. Refresh to see their decision before release.'
+  }
   if (!$('refresh').querySelector('span')) $('refresh').append(node('span','Refresh'))
   const pending=workspace.runs.filter(r=>!r.superseded && r.review===(reviewer?'submitted':'returned'))
   const jump=$('openReview')
@@ -378,13 +399,16 @@ function showAccess() {
 
 function showReview() {
   const reviewer=workspace.role==='reviewer'
+  const held=reviewHeld(run)
+  $('coverageHold').hidden=!held
+  assignmentList('coverageHold', held ? run.uncovered_assignments.map(pair=>[run.route?.source || '@file', ...pair]) : [])
   const submitted=run.review==='submitted' && !run.superseded
   const returned=run.review==='returned' && !run.superseded
   const payees=run.payee_check?.status
   const recheck=payees==='recheck'
   const ready=run.state==='ready' && (!payees || payees==='matched')
-  const decision=submitted && reviewer
-  const canSubmit=!run.superseded && !reviewer && !submitted && (ready || recheck)
+  const decision=!held && submitted && reviewer
+  const canSubmit=!held && !run.superseded && !reviewer && !submitted && (ready || recheck)
   $('submitReview').hidden=!canSubmit
   $('approve').hidden=!(decision && ready)
   $('confirmPayees').hidden=!(decision && recheck)
@@ -397,7 +421,13 @@ function showReview() {
   $('reviewReason').hidden=!returned
   if (run.superseded) return
   let title, hint
-  if (returned) {
+  if (held) {
+    for (const id of ['deliver','sync','match','ack','export']) $(id).hidden=true
+    title='Submission paused'
+    hint='The reviewer needs authority for every entry, even after the payment checks pass.'
+    $('state').textContent='review hold'
+    $('state').dataset.value='blocked'
+  } else if (returned) {
     const option=Array.from($('returnReason').options).find(o=>o.value===run.review_reason)
     $('reviewReason').textContent=option?.textContent || 'Check the review notes in Activity.'
     title=reviewer?'Returned to preparer':'Changes requested'
@@ -418,7 +448,7 @@ function showReview() {
     hint=locked?'The preparer manages delivery. Refresh to check for a receipt.'
       :'The preparer must resolve open checks before submitting for review.'
   }
-  if (submitted || returned) {
+  if (!held && (submitted || returned)) {
     $('state').textContent=run.review_status
     $('state').dataset.value=returned?'blocked':'submitted'
   }
@@ -430,7 +460,7 @@ function showReview() {
 
 function render(id) {
   const reviewer=workspace.role==='reviewer'
-  if (reviewer && view!=='maps') view='work'
+  if (reviewer && (workspace.review_scope || view!=='maps')) view='work'
   showAccess()
   $('tenant').textContent = workspace.tenant
   for (const id of ['work','maps','builder','workflow']) $(id).setAttribute('aria-pressed',view===id)
@@ -450,7 +480,7 @@ function render(id) {
   demo.hidden = reviewer || view!=='work' || !!run || !workspace.demo || !!workspace.connectors
   $('sample').hidden = reviewer || !workspace.demo
   if (reviewer) {
-    $('welcome').querySelector('h2').textContent='No batches yet'
+    $('welcome').querySelector('h2').textContent=workspace.review_scope?'No batches in your assignments yet':'No batches yet'
     $('welcome').querySelector('.tag').textContent='Review queue'
     $('welcome').querySelector('p').textContent='When the preparer has submitted a batch, refresh to review its entries and payment checks.'
   } else if (!workspace.demo) {
@@ -461,9 +491,13 @@ function render(id) {
   if (!run) $('welcome').firstElementChild.append(demo)
   else document.querySelector('footer').append(demo)
   demo.classList.toggle('primary', !run)
-  $('runs').replaceChildren(...workspace.runs.map(r=>new Option(
-    'Run '+r.id+(workspace.role?' · To ':' · Week ending ')+r.period+' · '+(r.superseded?'replaced':r.route && r.review_status==='delivered'?'staged':r.review_status), r.id
-  )))
+  $('runs').replaceChildren(...workspace.runs.map(r=>{
+    let label=r.review_status
+    if (r.superseded) label='replaced'
+    else if (reviewHeld(r)) label='review hold'
+    else if (r.route && label==='delivered') label='staged'
+    return new Option('Run '+r.id+(workspace.role?' · To ':' · Week ending ')+r.period+' · '+label, r.id)
+  }))
   if (run) {
     $('runs').value = run.id
     if (prev!==run.id) {
